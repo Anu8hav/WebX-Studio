@@ -1,0 +1,332 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>08 — Plan &amp; Approval (Dark) · Site Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-bg': '#F7F6F2',
+        'light-surface': '#FFFFFF',
+        'light-surface-secondary': '#EFEEE9',
+        'light-surface-elevated': '#FFFFFF',
+        'light-on-surface': '#232421',
+        'light-on-surface-secondary': '#60645D',
+        'light-on-surface-muted': '#6E716A',
+        'light-border': '#DADDD5',
+        'light-border-interactive': '#747D72',
+        'light-primary': '#235A46',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-hover': '#194635',
+        'light-selected': '#E0ECE4',
+        'light-on-selected': '#204D3C',
+        'light-success': '#21643B',
+        'light-error': '#A62D33',
+        'light-warning': '#845B16',
+        'light-info': '#275E83',
+        'light-code-bg': '#FAFAF7',
+        'dark-bg': '#151A18',
+        'dark-surface': '#1D2521',
+        'dark-surface-secondary': '#252E28',
+        'dark-surface-elevated': '#29332D',
+        'dark-on-surface': '#F0F2EB',
+        'dark-on-surface-secondary': '#B7C1B8',
+        'dark-on-surface-muted': '#9CAAA0',
+        'dark-border': '#354139',
+        'dark-border-interactive': '#809588',
+        'dark-primary': '#9AD7B6',
+        'dark-on-primary': '#162B20',
+        'dark-primary-hover': '#B5E5C7',
+        'dark-selected': '#304637',
+        'dark-on-selected': '#D4F0DC',
+        'dark-success': '#A1DBAC',
+        'dark-error': '#F5A4A5',
+        'dark-warning': '#F4CD82',
+        'dark-info': '#9BC9E6',
+        'dark-code-bg': '#181E1A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+        '3xl': '48px',
+        '4xl': '64px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'code': ['"JetBrains Mono"', 'monospace'],
+        'preview': ['"Fraunces"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['56px', { lineHeight: '64px', letterSpacing: '-1.2px', fontWeight: '600' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '-0.6px', fontWeight: '600' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'code-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'code-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'preview-serif': ['40px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'preview-serif-mobile': ['28px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-dark-bg text-dark-on-surface font-body antialiased min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- Signed-in Header -->
+  <header class="h-14 border-b border-dark-border bg-dark-bg px-xl flex items-center justify-between shrink-0">
+    <a href="#home" class="flex items-center gap-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dark-border-interactive rounded-sm">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 7.5L12 3.5L20 7.5V16.5L12 20.5L4 16.5V7.5Z" fill="#9AD7B6"></path>
+        <path d="M12 3.5L20 7.5L12 11.5L4 7.5L12 3.5Z" fill="#B5E5C7"></path>
+        <path d="M12 11.5L20 7.5V16.5L12 20.5V11.5Z" fill="#5CA985"></path>
+      </svg>
+      <span class="font-title text-title-md text-dark-on-surface" data-design-text-token="title-md">Site Studio</span>
+    </a>
+
+    <nav aria-label="Primary" class="flex items-center gap-lg">
+      <a href="#projects" class="font-label text-label-lg text-dark-on-surface-secondary hover:text-dark-on-surface transition-colors duration-state-change ease-state-change" data-design-text-token="label-lg">My projects</a>
+      <button type="button" aria-label="Account menu for Maya Lin" class="flex items-center gap-xs rounded-full p-xs hover:bg-dark-surface-secondary transition-colors duration-state-change ease-state-change">
+        <img src="images/image_1.png" alt="Maya Lin" class="w-7 h-7 rounded-full object-cover border border-dark-border">
+        <span class="material-symbols-outlined text-[16px] text-dark-on-surface-secondary" aria-hidden="true">expand_more</span>
+      </button>
+    </nav>
+  </header>
+
+  <!-- Plan & Approval Flow -->
+  <main class="flex-1 w-full max-w-3xl mx-auto px-xl py-2xl flex flex-col gap-xl">
+    <!-- Top Step Row -->
+    <div class="flex items-center justify-between">
+      <a href="#back" class="inline-flex items-center gap-xs font-label text-label-lg text-dark-on-surface-secondary hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+        <span data-design-text-token="label-lg">Back</span>
+      </a>
+      <div class="flex flex-col items-center gap-xs">
+        <span class="font-label text-label-sm text-dark-on-surface-secondary tabular-nums" data-design-text-token="label-sm">2 of 3 · Review plan</span>
+        <div class="w-28 h-1.5 rounded-full bg-dark-surface-secondary overflow-hidden">
+          <div class="w-2/3 h-full bg-dark-primary rounded-full"></div>
+        </div>
+      </div>
+      <span class="inline-flex items-center gap-xs px-sm py-xs rounded bg-dark-selected text-dark-on-selected font-label text-label-sm" data-design-text-token="label-sm">
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">database</span>
+        Working app
+      </span>
+    </div>
+
+    <!-- Title -->
+    <header class="text-center flex flex-col gap-xs">
+      <h1 class="font-headline text-headline-lg text-dark-on-surface text-balance" data-design-text-token="headline-lg">
+        Here’s a plan for your app
+      </h1>
+      <p class="font-body text-body-md text-dark-on-surface-secondary text-pretty max-w-xl mx-auto" data-design-text-token="body-md">
+        Riverside Coffee: a warm coffee shop website with public pages and persistent menu management.
+      </p>
+    </header>
+
+    <!-- Plan Grid: Pages & Features/Data -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-xl items-stretch">
+      <!-- Pages -->
+      <section aria-labelledby="pages-heading" class="bg-dark-surface border border-dark-border rounded-md p-lg flex flex-col gap-md">
+        <div class="flex items-center gap-sm">
+          <span class="material-symbols-outlined text-[18px] text-dark-primary" aria-hidden="true">description</span>
+          <h2 id="pages-heading" class="font-title text-title-md text-dark-on-surface" data-design-text-token="title-md">Pages</h2>
+        </div>
+
+        <ul class="flex flex-col divide-y divide-dark-border">
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">Home</span>
+            </div>
+            <button type="button" aria-label="Edit Home page" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">Menu</span>
+            </div>
+            <button type="button" aria-label="Edit Menu page" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">About</span>
+            </div>
+            <button type="button" aria-label="Edit About page" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">Contact</span>
+            </div>
+            <button type="button" aria-label="Edit Contact page" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">Manage Menu</span>
+            </div>
+            <button type="button" aria-label="Edit Manage Menu page" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Features, Data & Checks -->
+      <section aria-labelledby="features-heading" class="bg-dark-surface border border-dark-border rounded-md p-lg flex flex-col gap-md">
+        <div class="flex items-center gap-sm">
+          <span class="material-symbols-outlined text-[18px] text-dark-primary" aria-hidden="true">tune</span>
+          <h2 id="features-heading" class="font-title text-title-md text-dark-on-surface" data-design-text-token="title-md">Features &amp; data</h2>
+        </div>
+
+        <ul class="flex flex-col divide-y divide-dark-border">
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <div class="flex flex-col">
+                <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">Menu items</span>
+                <span class="font-label text-label-sm text-dark-on-surface-muted" data-design-text-token="label-sm">Name &amp; price required · Category optional</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Edit Menu items fields" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">Filter menu by category</span>
+            </div>
+            <button type="button" aria-label="Edit Filter feature" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">Add, edit &amp; remove items</span>
+            </div>
+            <button type="button" aria-label="Edit CRUD feature" class="p-xs text-dark-on-surface-muted hover:text-dark-on-surface rounded-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            </button>
+          </li>
+          <li class="py-sm flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-dark-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_box</span>
+              <div class="flex flex-col">
+                <span class="font-body text-body-md text-dark-on-surface" data-design-text-token="body-md">5 acceptance checks</span>
+                <span class="font-label text-label-sm text-dark-on-surface-muted" data-design-text-token="label-sm">Persistence, CRUD &amp; positive price check</span>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- Expandable Technical Contract -->
+    <div class="bg-dark-surface border border-dark-border rounded-md px-lg py-md flex items-center justify-between">
+      <div class="flex items-center gap-sm">
+        <span class="material-symbols-outlined text-[18px] text-dark-on-surface-secondary" aria-hidden="true">code</span>
+        <span class="font-label text-label-lg text-dark-on-surface" data-design-text-token="label-lg">Technical contract</span>
+        <span class="font-code text-code-sm text-dark-on-surface-muted" data-design-text-token="code-sm">MenuItem schema · 4 API endpoints · 5 tests</span>
+      </div>
+      <button type="button" class="inline-flex items-center gap-xs font-label text-label-sm text-dark-primary hover:text-dark-primary-hover">
+        <span data-design-text-token="label-sm">Show details</span>
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">expand_more</span>
+      </button>
+    </div>
+
+    <!-- Style Selection -->
+    <section aria-labelledby="style-heading" class="flex flex-wrap items-center justify-between gap-md">
+      <h2 id="style-heading" class="font-label text-label-lg text-dark-on-surface" data-design-text-token="label-lg">Choose a style</h2>
+      <div role="radiogroup" aria-label="Visual style" class="flex flex-wrap items-center gap-md">
+        <button type="button" role="radio" aria-checked="true" class="flex items-center gap-sm h-11 pl-md pr-xs rounded bg-dark-selected border border-dark-primary text-dark-on-selected">
+          <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">radio_button_checked</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Warm &amp; natural</span>
+          <img src="images/image_2.png" alt class="w-10 h-8 object-cover rounded-sm">
+        </button>
+
+        <button type="button" role="radio" aria-checked="false" class="flex items-center gap-sm h-11 pl-md pr-xs rounded bg-dark-surface border border-dark-border text-dark-on-surface hover:border-dark-border-interactive">
+          <span class="material-symbols-outlined text-[18px] text-dark-on-surface-muted" aria-hidden="true">radio_button_unchecked</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Modern &amp; clean</span>
+          <img src="images/image_3.png" alt class="w-10 h-8 object-cover rounded-sm">
+        </button>
+
+        <button type="button" role="radio" aria-checked="false" class="flex items-center gap-sm h-11 pl-md pr-md rounded bg-dark-surface border border-dark-border text-dark-on-surface hover:border-dark-border-interactive">
+          <span class="material-symbols-outlined text-[18px] text-dark-on-surface-muted" aria-hidden="true">radio_button_unchecked</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Bold &amp; editorial</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Primary Approval Actions -->
+    <div class="flex items-center justify-center gap-md pt-sm">
+      <!-- COMPONENT: button-primary -->
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-sm h-11 px-2xl rounded bg-dark-primary text-dark-on-primary hover:bg-dark-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dark-border-interactive transition-colors duration-state-change ease-state-change">
+        <span class="font-label text-label-lg" data-design-text-token="label-lg">Start building</span>
+      </button>
+
+      <!-- COMPONENT: button-secondary -->
+      <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-sm h-11 px-xl rounded bg-dark-surface border border-dark-border text-dark-on-surface hover:bg-dark-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dark-border-interactive transition-colors duration-state-change ease-state-change">
+        <span class="font-label text-label-lg" data-design-text-token="label-lg">Edit plan</span>
+      </button>
+    </div>
+  </main>
+
+
+
+</body></html>

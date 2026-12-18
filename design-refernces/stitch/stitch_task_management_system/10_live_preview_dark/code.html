@@ -1,0 +1,316 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>10 — Live Preview (Dark) · Site Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-bg': '#F7F6F2',
+        'light-surface': '#FFFFFF',
+        'light-surface-secondary': '#EFEEE9',
+        'light-surface-elevated': '#FFFFFF',
+        'light-on-surface': '#232421',
+        'light-on-surface-secondary': '#60645D',
+        'light-on-surface-muted': '#6E716A',
+        'light-border': '#DADDD5',
+        'light-border-interactive': '#747D72',
+        'light-primary': '#235A46',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-hover': '#194635',
+        'light-selected': '#E0ECE4',
+        'light-on-selected': '#204D3C',
+        'light-success': '#21643B',
+        'light-error': '#A62D33',
+        'light-warning': '#845B16',
+        'light-info': '#275E83',
+        'light-code-bg': '#FAFAF7',
+        'dark-bg': '#151A18',
+        'dark-surface': '#1D2521',
+        'dark-surface-secondary': '#252E28',
+        'dark-surface-elevated': '#29332D',
+        'dark-on-surface': '#F0F2EB',
+        'dark-on-surface-secondary': '#B7C1B8',
+        'dark-on-surface-muted': '#9CAAA0',
+        'dark-border': '#354139',
+        'dark-border-interactive': '#809588',
+        'dark-primary': '#9AD7B6',
+        'dark-on-primary': '#162B20',
+        'dark-primary-hover': '#B5E5C7',
+        'dark-selected': '#304637',
+        'dark-on-selected': '#D4F0DC',
+        'dark-success': '#A1DBAC',
+        'dark-error': '#F5A4A5',
+        'dark-warning': '#F4CD82',
+        'dark-info': '#9BC9E6',
+        'dark-code-bg': '#181E1A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+        '3xl': '48px',
+        '4xl': '64px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'code': ['"JetBrains Mono"', 'monospace'],
+        'preview': ['"Fraunces"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['56px', { lineHeight: '64px', letterSpacing: '-1.2px', fontWeight: '600' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '-0.6px', fontWeight: '600' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'code-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'code-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'preview-serif': ['40px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'preview-serif-mobile': ['28px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-dark-bg text-dark-on-surface font-body antialiased min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- Project Workspace Top Bar -->
+  <header class="h-14 border-b border-dark-border bg-dark-bg px-lg flex items-center justify-between gap-md shrink-0">
+    <div class="flex items-center gap-md min-w-0">
+      <a href="#projects" aria-label="Back to My projects" class="inline-flex items-center justify-center w-8 h-8 rounded hover:bg-dark-surface-secondary text-dark-on-surface-secondary hover:text-dark-on-surface transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+      </a>
+      <div class="flex items-center gap-sm">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 7.5L12 3.5L20 7.5V16.5L12 20.5L4 16.5V7.5Z" fill="#9AD7B6"></path>
+          <path d="M12 3.5L20 7.5L12 11.5L4 7.5L12 3.5Z" fill="#B5E5C7"></path>
+          <path d="M12 11.5L20 7.5V16.5L12 20.5V11.5Z" fill="#5CA985"></path>
+        </svg>
+        <span class="font-title text-title-md text-dark-on-surface" data-design-text-token="title-md">Riverside Coffee</span>
+      </div>
+      <span class="inline-flex items-center gap-xs px-sm py-xs rounded bg-dark-selected text-dark-on-selected font-label text-label-sm tabular-nums" data-design-text-token="label-sm">
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+        Candidate v1 · 5/5 checks
+      </span>
+    </div>
+
+    <div class="flex items-center gap-lg">
+      <!-- COMPONENT: tabs-horizontal -->
+      <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal">
+        <div role="tablist" aria-label="Workspace mode" class="inline-flex items-center p-xs rounded bg-dark-surface-secondary border border-dark-border gap-xs">
+          <button role="tab" aria-selected="true" class="inline-flex items-center justify-center h-7 px-md rounded-sm bg-dark-primary text-dark-on-primary font-label text-label-lg">
+            <span data-design-text-token="label-lg">Preview</span>
+          </button>
+          <button role="tab" aria-selected="false" class="inline-flex items-center justify-center h-7 px-md rounded-sm text-dark-on-surface-secondary hover:text-dark-on-surface font-label text-label-lg">
+            <span data-design-text-token="label-lg">Code</span>
+          </button>
+        </div>
+      </div>
+
+      <nav aria-label="Project views" class="hidden lg:flex items-center gap-md">
+        <a href="#plan" class="font-label text-label-lg text-dark-on-surface-secondary hover:text-dark-on-surface">Plan</a>
+        <a href="#changes" class="font-label text-label-lg text-dark-on-surface-secondary hover:text-dark-on-surface">Changes</a>
+        <a href="#history" class="font-label text-label-lg text-dark-on-surface-secondary hover:text-dark-on-surface">History</a>
+        <a href="#details" class="font-label text-label-lg text-dark-on-surface-secondary hover:text-dark-on-surface">Build details</a>
+      </nav>
+    </div>
+
+    <div class="flex items-center gap-sm">
+      <div class="hidden md:inline-flex items-center p-xs rounded bg-dark-surface border border-dark-border gap-xs" role="group" aria-label="Preview viewport">
+        <button type="button" aria-label="Desktop viewport" aria-pressed="true" class="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-dark-surface-secondary text-dark-on-surface">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">desktop_windows</span>
+        </button>
+        <button type="button" aria-label="Tablet viewport" aria-pressed="false" class="inline-flex items-center justify-center w-7 h-7 rounded-sm text-dark-on-surface-secondary hover:text-dark-on-surface">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">tablet_mac</span>
+        </button>
+        <button type="button" aria-label="Mobile viewport" aria-pressed="false" class="inline-flex items-center justify-center w-7 h-7 rounded-sm text-dark-on-surface-secondary hover:text-dark-on-surface">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">smartphone</span>
+        </button>
+      </div>
+
+      <button type="button" aria-label="Refresh preview" class="inline-flex items-center justify-center w-9 h-9 rounded text-dark-on-surface-secondary hover:bg-dark-surface-secondary hover:text-dark-on-surface">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+      </button>
+
+      <!-- COMPONENT: button-primary -->
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-sm h-9 px-lg rounded bg-dark-primary text-dark-on-primary hover:bg-dark-primary-hover transition-colors duration-state-change">
+        <span class="font-label text-label-lg" data-design-text-token="label-lg">Review changes</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Split Workspace: Left Conversation + Right Isolated Preview -->
+  <div class="flex-1 flex flex-col lg:flex-row min-h-0">
+    <!-- Left AI Conversation Panel -->
+    <aside aria-label="AI assistant conversation" class="w-full lg:w-[360px] shrink-0 border-b lg:border-b-0 lg:border-r border-dark-border bg-dark-bg flex flex-col justify-between p-lg gap-lg">
+      <div class="flex flex-col gap-lg">
+        <div class="flex items-start gap-sm">
+          <img src="images/image_1.png" alt="Maya Lin" class="w-7 h-7 rounded-full object-cover border border-dark-border shrink-0 mt-xs">
+          <div class="bg-dark-selected text-dark-on-selected rounded-md px-md py-sm">
+            <p class="font-body text-body-md text-pretty" data-design-text-token="body-md">
+              Build a coffee shop website with a home page, menu, about page and contact page. Let me manage menu items and filter by category. Require a name and a price for each item.
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-start gap-sm">
+          <div class="w-7 h-7 rounded-full bg-dark-surface border border-dark-border flex items-center justify-center shrink-0 mt-xs">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 7.5L12 3.5L20 7.5V16.5L12 20.5L4 16.5V7.5Z" fill="#9AD7B6"></path>
+            </svg>
+          </div>
+          <div class="flex flex-col gap-md flex-1">
+            <p class="font-body text-body-md text-dark-on-surface text-pretty" data-design-text-token="body-md">
+              Your app is ready to review. I built the frontend, API, and database, and checked these actions:
+            </p>
+
+            <div class="bg-dark-surface border border-dark-border rounded-md p-md flex flex-col gap-sm">
+              <div class="flex items-center gap-xs font-label text-label-sm text-dark-success">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-sm">Create menu item with name &amp; price</span>
+              </div>
+              <div class="flex items-center gap-xs font-label text-label-sm text-dark-success">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-sm">Records persist after page reload</span>
+              </div>
+              <div class="flex items-center gap-xs font-label text-label-sm text-dark-success">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-sm">Filter menu items by category</span>
+              </div>
+              <div class="flex items-center gap-xs font-label text-label-sm text-dark-success">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-sm">Edit &amp; delete existing items</span>
+              </div>
+              <div class="flex items-center gap-xs font-label text-label-sm text-dark-success">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-sm">Reject negative or missing price</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-dark-surface border border-dark-border rounded-md p-sm flex items-center gap-sm">
+        <label for="chat-input" class="sr-only">Ask for a change</label>
+        <input id="chat-input" type="text" placeholder="Ask for a change, like &#34;add a description field&#34;" class="flex-1 border-0 bg-transparent px-sm py-xs font-body text-body-md text-dark-on-surface placeholder:text-dark-on-surface-muted focus:ring-0 focus:outline-none">
+        <button type="button" aria-label="Send message" class="inline-flex items-center justify-center w-8 h-8 rounded bg-dark-primary text-dark-on-primary hover:bg-dark-primary-hover transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_upward</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Right Isolated Preview Viewport (Preserves generated site's own warm ivory theme) -->
+    <main class="flex-1 p-lg bg-dark-surface-secondary flex flex-col gap-md">
+      <div class="flex-1 bg-light-surface border border-dark-border rounded-md overflow-hidden flex flex-col">
+        <!-- Generated Site Header -->
+        <div class="h-14 px-xl border-b border-light-border bg-light-bg flex items-center justify-between">
+          <span class="font-preview text-title-md text-light-on-surface">Riverside Coffee</span>
+          <div class="flex items-center gap-lg">
+            <span class="font-label text-label-lg text-light-on-surface border-b-2 border-light-primary py-xs">Home</span>
+            <span class="font-label text-label-lg text-light-on-surface-secondary">Menu</span>
+            <span class="font-label text-label-lg text-light-on-surface-secondary">About</span>
+            <span class="font-label text-label-lg text-light-on-surface-secondary">Contact</span>
+            <button type="button" class="inline-flex items-center h-8 px-md rounded bg-light-primary text-light-on-primary font-label text-label-sm">Manage Menu</button>
+          </div>
+        </div>
+
+        <!-- Generated Site Hero -->
+        <div class="relative min-h-[380px] flex items-center px-2xl py-3xl overflow-hidden">
+          <img src="images/image_2.png" alt="Latte art in a ceramic cup on a sunlit cafe table" class="absolute inset-0 w-full h-full object-cover">
+          <div class="absolute inset-0 bg-light-on-surface/55"></div>
+          <div class="relative z-10 max-w-md flex flex-col gap-md">
+            <h1 class="font-preview text-preview-serif text-light-on-primary text-balance">
+              Riverside Coffee
+            </h1>
+            <p class="font-body text-body-lg text-light-on-primary text-pretty">
+              Coffee, food, and a welcoming space in your neighborhood.
+            </p>
+            <div class="pt-xs">
+              <button type="button" class="inline-flex items-center h-10 px-lg rounded bg-light-primary text-light-on-primary font-label text-label-lg">
+                Explore Menu
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Generated Site Menu Highlights -->
+        <div class="p-xl bg-light-bg flex-1 flex flex-col gap-md">
+          <div class="flex items-center justify-between">
+            <h2 class="font-title text-title-md text-light-on-surface">Today’s Menu Highlights</h2>
+            <span class="font-label text-label-sm text-light-primary">View full menu →</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-lg items-stretch">
+            <div class="bg-light-surface border border-light-border rounded p-md flex flex-col justify-between gap-xs">
+              <div class="flex items-center justify-between gap-sm">
+                <span class="font-title text-title-md text-light-on-surface">Flat White</span>
+                <span class="font-label text-label-lg text-light-primary tabular-nums">$4.50</span>
+              </div>
+              <span class="font-label text-label-sm text-light-on-surface-muted">Espresso &amp; Milk</span>
+            </div>
+            <div class="bg-light-surface border border-light-border rounded p-md flex flex-col justify-between gap-xs">
+              <div class="flex items-center justify-between gap-sm">
+                <span class="font-title text-title-md text-light-on-surface">Espresso</span>
+                <span class="font-label text-label-lg text-light-primary tabular-nums">$3.25</span>
+              </div>
+              <span class="font-label text-label-sm text-light-on-surface-muted">Single Origin</span>
+            </div>
+            <div class="bg-light-surface border border-light-border rounded p-md flex flex-col justify-between gap-xs">
+              <div class="flex items-center justify-between gap-sm">
+                <span class="font-title text-title-md text-light-on-surface">Cold Brew</span>
+                <span class="font-label text-label-lg text-light-primary tabular-nums">$4.75</span>
+              </div>
+              <span class="font-label text-label-sm text-light-on-surface-muted">Iced Coffee</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+
+
+</body></html>
