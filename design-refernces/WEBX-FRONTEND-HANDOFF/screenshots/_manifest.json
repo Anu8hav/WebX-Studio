@@ -1,0 +1,192 @@
+[
+  {
+    "file": "01-welcome-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "welcome",
+    "state": "default landing view",
+    "interaction": "initial page load"
+  },
+  {
+    "file": "02-projects-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "projects",
+    "state": "default projects list (6 seeded projects visible; search empty)",
+    "interaction": "clicked \"Open projects\" on welcome page"
+  },
+  {
+    "file": "03-projects-empty-search-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "projects",
+    "state": "empty search result (\"No projects match ...\")",
+    "interaction": "typed \"zzzz-no-match\" into Search projects field"
+  },
+  {
+    "file": "04-new-project-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "new-project",
+    "state": "empty form",
+    "interaction": "clicked \"New project\" from projects page"
+  },
+  {
+    "file": "05-new-project-filled-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "new-project",
+    "state": "form filled, ready to submit",
+    "interaction": "entered project name \"Harbor Coffee\" and description"
+  },
+  {
+    "file": "06-workspace-newly-created-project-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "workspace",
+    "state": "newly created project \"Harbor Coffee\" open; Terminal tab selected; chat shows saved brief and \"AI not connected\" state",
+    "interaction": "submitted \"Create project\" form"
+  },
+  {
+    "file": "07-workspace-terminal-output-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "workspace",
+    "state": "Output terminal tab selected",
+    "interaction": "clicked \"Output\" tab in terminal panel"
+  },
+  {
+    "file": "08-workspace-terminal-problems-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "workspace",
+    "state": "Problems terminal tab selected (0)",
+    "interaction": "clicked \"Problems\" tab in terminal panel"
+  },
+  {
+    "file": "09-preview-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "preview",
+    "state": "desktop preview mode selected; sample \"Commonplace\" landing page shown",
+    "interaction": "clicked \"Preview\" from workspace top bar"
+  },
+  {
+    "file": "10-preview-mobile-toggle-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "preview",
+    "state": "mobile device toggle selected inside desktop viewport (narrow mobile frame)",
+    "interaction": "clicked \"Mobile\" device toggle in preview toolbar"
+  },
+  {
+    "file": "11-sidebar-collapsed-preview-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "preview",
+    "state": "sidebar collapsed; mobile preview toggle still selected",
+    "interaction": "clicked sidebar collapse toggle"
+  },
+  {
+    "file": "12-workspace-sidebar-collapsed-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "workspace",
+    "state": "sidebar collapsed; code/workspace view",
+    "interaction": "clicked \"Code\" to return to workspace while sidebar collapsed"
+  },
+  {
+    "file": "13-workspace-existing-project-desktop-1920x1080.png",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "view": "workspace",
+    "state": "existing seeded project \"Acme Marketing Site\" open; Terminal tab selected",
+    "interaction": "opened \"Acme Marketing Site\" from Projects list"
+  },
+  {
+    "file": "14-welcome-mobile-390x844.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "view": "welcome",
+    "state": "responsive mobile layout",
+    "interaction": "initial load at 390x844 viewport"
+  },
+  {
+    "file": "15-projects-mobile-390x844.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "view": "projects",
+    "state": "responsive mobile layout",
+    "interaction": "navigated to Projects at 390x844 viewport"
+  },
+  {
+    "file": "16-new-project-mobile-390x844.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "view": "new-project",
+    "state": "responsive mobile layout; empty form",
+    "interaction": "navigated to New project via sidebar nav at 390x844 viewport"
+  },
+  {
+    "file": "17-workspace-mobile-390x844.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "view": "workspace",
+    "state": "responsive mobile layout; newly created project \"Harbor Coffee\" open",
+    "interaction": "created project at 390x844 viewport"
+  },
+  {
+    "file": "18-preview-mobile-390x844.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "view": "preview",
+    "state": "responsive mobile layout; desktop preview mode selected by default",
+    "interaction": "opened Preview at 390x844 viewport (Preview button clicked via DOM due to cramped topbar overlap in mobile layout)"
+  },
+  {
+    "file": "19-preview-mobile-toggle-mobile-390x844.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "view": "preview",
+    "state": "responsive mobile layout with Mobile device toggle selected",
+    "interaction": "clicked Mobile device toggle at 390x844 viewport"
+  }
+]
