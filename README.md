@@ -31,6 +31,7 @@ Open:
 
 Run tests:
 ```bash
+pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 

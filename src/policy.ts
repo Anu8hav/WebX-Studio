@@ -1,8 +1,10 @@
 import path from "node:path";
 import { UNSUPPORTED_STACK_MESSAGE } from "./schemas.js";
 
+// Match explicit framework requests while avoiding ordinary English words
+// such as "next page", "express interest", "node graph editor", or "Phoenix hotel".
 const UNSUPPORTED_STACKS =
-  /\b(react(?:\.js)?|next(?:\.js)?|express(?:\.js)?|node(?:\.js)?|django|flask|angular|svelte(?:kit)?|rails|spring(?:\s+boot)?|asp\.net|laravel|nest(?:\.js)?|ruby\s+on\s+rails|phoenix)\b/gi;
+  /\b(react(?:\.js|js)?|next\.js|nextjs|express\.js|expressjs|node\.js|nodejs|django|flask|angular|svelte(?:kit)?|ruby\s+on\s+rails|spring\s+boot|asp\.net|laravel|nest(?:\.js|js)?|(?:use|using|with|in|build\s+with|backend\s+in|powered\s+by)\s+(?:next|express|node|rails|spring|phoenix)\b)/gi;
 
 const NEGATION = /\b(?:not|avoid|without|instead of|rather than|excluding)\s*$/i;
 const ALLOWED_ROOTS = ["frontend/", "backend/", "tests/"];
@@ -19,7 +21,34 @@ const ALLOWED_PYTHON_DEPENDENCIES = new Set([
   "pytest",
   "httpx",
 ]);
-const BLOCKED_SUFFIXES = new Set([".env", ".pem", ".key", ".p12", ".pfx"]);
+const BLOCKED_SUFFIXES = new Set([".env", ".pem", ".key", ".p12", ".pfx", ".crt", ".npmrc", ".pypirc", ".netrc"]);
+const BLOCKED_FILENAMES = new Set([".npmrc", ".pypirc", ".netrc", ".git-credentials", "id_rsa", "id_ed25519"]);
+const BLOCKED_NPM_SCRIPT_NAMES = new Set([
+  "preinstall",
+  "install",
+  "postinstall",
+  "preuninstall",
+  "postuninstall",
+  "prepare",
+  "prepublish",
+  "prepublishonly",
+  "postpublish",
+  "prepack",
+  "postpack",
+  "prestart",
+  "poststart",
+  "prebuild",
+  "postbuild",
+  "predev",
+  "postdev",
+]);
+const UNSAFE_SCRIPT_RE =
+  /(?:&&|\|\||[;|`]|\$\(|curl\b|wget\b|powershell\b|cmd\s+\/c|\b(?:sh|bash|zsh)\s+-c|\beval\b|\bnode\s+-e)/i;
+const ALLOWED_VITE_SCRIPT_RE = /^vite(?:\s+(?:build|preview|--host(?:\s+\S+)?|--port(?:\s+\d+)?))*$/;
+const UNSAFE_NPM_VERSION_RE =
+  /^(?:git\+|https?:\/\/|file:|link:|github:|gitlab:|bitbucket:|ssh:\/\/|workspace:)/i;
+const PIP_NAME_RE =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9_,.-]+\])?(?:[<>!=~]{1,2}[A-Za-z0-9.*+_!-]+(?:,[<>!=~]{1,2}[A-Za-z0-9.*+_!-]+)*)?$/;
 
 export function unsupportedStackRequested(prompt: string): boolean {
   UNSUPPORTED_STACKS.lastIndex = 0;
@@ -55,8 +84,13 @@ export function validatePatchPath(rawPath: string): string {
   }
   const ext = path.posix.extname(normalized).toLowerCase();
   const base = path.posix.basename(normalized).toLowerCase();
-  if (BLOCKED_SUFFIXES.has(ext) || base === ".env") {
-    throw new Error("Credential and private-key files are not allowed");
+  if (
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    BLOCKED_FILENAMES.has(base) ||
+    BLOCKED_SUFFIXES.has(ext)
+  ) {
+    throw new Error("Credential, environment, registry config, and private-key files are not allowed");
   }
   return normalized;
 }
@@ -71,26 +105,64 @@ export function validateCandidatePaths(paths: string[]): void {
 export function validateDependencyManifest(filePath: string, content: string): void {
   const normalized = validatePatchPath(filePath);
   if (normalized === "frontend/package.json") {
-    const manifest = JSON.parse(content) as {
-      dependencies?: Record<string, unknown>;
-      devDependencies?: Record<string, unknown>;
-    };
-    const deps = new Set([
-      ...Object.keys(manifest.dependencies ?? {}),
-      ...Object.keys(manifest.devDependencies ?? {}),
-    ]);
-    const unexpected = [...deps].filter((d) => !ALLOWED_NPM_DEPENDENCIES.has(d)).sort();
+    const manifest = JSON.parse(content) as Record<string, unknown>;
+    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+      throw new Error("frontend/package.json must contain a JSON object");
+    }
+
+    const allDeps = new Map<string, string>();
+    for (const section of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+      const entries = manifest[section];
+      if (entries === undefined || entries === null) continue;
+      if (typeof entries !== "object" || Array.isArray(entries)) {
+        throw new Error(`frontend/package.json ${section} must be an object`);
+      }
+      for (const [pkgName, spec] of Object.entries(entries as Record<string, unknown>)) {
+        allDeps.set(pkgName, String(spec ?? "").trim());
+      }
+    }
+
+    const unexpected = [...allDeps.keys()].filter((d) => !ALLOWED_NPM_DEPENDENCIES.has(d)).sort();
     if (unexpected.length > 0) {
       throw new Error(`Unapproved npm dependencies: ${unexpected.join(", ")}`);
     }
+    for (const [pkgName, spec] of allDeps.entries()) {
+      if (!spec || UNSAFE_NPM_VERSION_RE.test(spec) || spec.includes("://")) {
+        throw new Error(`Unsafe npm version specifier for ${pkgName}: ${spec}`);
+      }
+    }
+
+    const scripts = manifest.scripts;
+    if (scripts !== undefined && scripts !== null) {
+      if (typeof scripts !== "object" || Array.isArray(scripts)) {
+        throw new Error("frontend/package.json scripts must be an object");
+      }
+      for (const [scriptName, command] of Object.entries(scripts as Record<string, unknown>)) {
+        const sname = scriptName.trim().toLowerCase();
+        const cmd = String(command ?? "").trim();
+        if (BLOCKED_NPM_SCRIPT_NAMES.has(sname)) {
+          throw new Error(`Blocked npm lifecycle script: ${scriptName}`);
+        }
+        if (UNSAFE_SCRIPT_RE.test(cmd) || !ALLOWED_VITE_SCRIPT_RE.test(cmd)) {
+          throw new Error(`Unsafe or non-Vite npm script '${scriptName}': ${cmd}`);
+        }
+      }
+    }
   } else if (normalized === "backend/requirements.txt") {
     const found = new Set<string>();
-    for (const line of content.split(/\r?\n/)) {
-      const dependency = line.trim();
-      if (!dependency || dependency.startsWith("#")) {
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) {
         continue;
       }
-      const pkg = dependency.split(/[<=>!~;[]/, 1)[0].trim();
+      if (line.startsWith("-") || line.includes("://") || line.includes(" --") || line.includes("\t--") || line.includes("@")) {
+        throw new Error(`Disallowed pip option or URL in requirements.txt: ${line}`);
+      }
+      const compact = line.replace(/\s+/g, "");
+      if (!PIP_NAME_RE.test(compact)) {
+        throw new Error(`Invalid requirement specifier in requirements.txt: ${line}`);
+      }
+      const pkg = compact.split(/[<=>!~;[]/, 1)[0].trim();
       found.add(pkg.replace(/[-_.]+/g, "-").toLowerCase());
     }
     const unexpected = [...found].filter((d) => !ALLOWED_PYTHON_DEPENDENCIES.has(d)).sort();

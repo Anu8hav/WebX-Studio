@@ -1,9 +1,16 @@
-# Tier 2 Isolated Preview Runner Template
-# Copy this file into an EXTRACTED generated app folder (next to frontend/ and backend/)
-# to run the real Vue 3 + FastAPI + PostgreSQL app in an isolated disposable Docker stack.
+# Manual Local Full-Stack Preview Template (NOT auto-started by the orchestrator)
 #
-# Run:    docker compose -f docker-compose.preview.yml up --build
-# Stop:   docker compose -f docker-compose.preview.yml down -v
+# Usage:
+#   1. Approve the run and download the exported ZIP.
+#   2. Extract it and copy this file next to frontend/ and backend/.
+#   3. Run:   docker compose -f docker-compose.preview.yml up --build
+#   4. Stop:  docker compose -f docker-compose.preview.yml down -v
+#
+# Security note:
+#   - `backend` and `db` stay on `preview_internal` (no outbound internet) by default.
+#     For a first-time local run without a pre-warmed Python wheel cache, temporarily
+#     uncomment `- preview_edge` under `backend.networks` to allow `pip install`.
+#   - `frontend` binds only to 127.0.0.1:5173 for local browser inspection.
 
 services:
   db:
@@ -39,8 +46,8 @@ services:
         condition: service_healthy
     networks:
       - preview_internal
-      # Needed only for initial pip install in local dev; remove when using a pre-warmed wheel cache image
-      - preview_edge
+      # Uncomment ONLY for first-time local pip install if no local wheel cache is mounted:
+      # - preview_edge
     mem_limit: 512m
     cpus: 1.0
     security_opt:
@@ -69,9 +76,9 @@ services:
       - no-new-privileges:true
 
 networks:
-  # Database and backend stay strictly isolated from the host/public internet
+  # Database and backend stay strictly isolated from outbound internet by default
   preview_internal:
     internal: true
-  # Only the frontend dev server binds to 127.0.0.1:5173 for browser preview
+  # Only the frontend dev server binds to 127.0.0.1:5173 for local browser preview
   preview_edge:
     driver: bridge

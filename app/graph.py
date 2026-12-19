@@ -71,19 +71,32 @@ async def _generate_with_progress(
     context: str,
     schema: type[_OutputT],
 ) -> _OutputT:
+    stop_event = asyncio.Event()
+
     async def report_progress() -> None:
-        while True:
-            await asyncio.sleep(_PROGRESS_INTERVAL_SECONDS)
-            await _emit(callback, state, stage, status, message)
+        try:
+            while not stop_event.is_set():
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=_PROGRESS_INTERVAL_SECONDS)
+                    return
+                except asyncio.TimeoutError:
+                    if not stop_event.is_set():
+                        await _emit(callback, state, stage, status, message)
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            # Never mask the primary model error with a secondary heartbeat failure.
+            return
 
     heartbeat = asyncio.create_task(report_progress())
     try:
         return await model.generate(role, instructions, context, schema)
     finally:
+        stop_event.set()
         heartbeat.cancel()
         try:
             await heartbeat
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, Exception):
             pass
 
 
@@ -174,9 +187,6 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
                     plan_data["clarifying_questions"] + state["clarifying_questions"]
                 )
             )
-        return {"plan": plan_data, "status": "awaiting_plan"}
-
-    async def plan_approval(state: AgentState) -> dict[str, Any]:
         await _emit(
             progress,
             state,
@@ -184,6 +194,11 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             "awaiting_plan",
             "Plan is ready for human review.",
         )
+        return {"plan": plan_data, "status": "awaiting_plan"}
+
+    async def plan_approval(state: AgentState) -> dict[str, Any]:
+        # Waiting event is emitted once at the end of `architect` so resuming
+        # this node via Command(resume=...) never emits a duplicate event.
         decision = interrupt({"kind": "plan_approval", "plan": state["plan"]})
         if not decision.get("approved", False):
             await _emit(
@@ -375,19 +390,22 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         ]
         review = {"summary": response.summary, "findings": findings}
         blocking = any(item["severity"] == "blocking" for item in findings)
+        if not blocking:
+            await _emit(
+                progress,
+                state,
+                "human_review",
+                "awaiting_review",
+                "Verified candidate is ready for human review and live preview.",
+            )
         return {
             "quality_review": review,
             "status": "repairing" if blocking else "awaiting_review",
         }
 
     async def candidate_review(state: AgentState) -> dict[str, Any]:
-        await _emit(
-            progress,
-            state,
-            "human_review",
-            "awaiting_review",
-            "Verified candidate is ready for human review and live preview.",
-        )
+        # Waiting event is emitted once at the end of `quality` so resuming
+        # this node via Command(resume=...) never emits a duplicate event.
         decision = interrupt(
             {
                 "kind": "candidate_review",

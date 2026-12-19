@@ -15,6 +15,22 @@ const REQUIRED_FILES = [
   "backend/tests/test_api.py",
 ];
 
+const PREVIEW_FORBIDDEN_PATTERNS: Array<[RegExp, string]> = [
+  [/<script[^>]+src\s*=/i, "external script src"],
+  [/<link[^>]+href\s*=\s*['"]?\s*(?:https?:|\/\/)/i, "external stylesheet/link"],
+  [/<(?:img|iframe|object|embed|audio|video|source)[^>]+(?:src|data)\s*=\s*['"]?\s*(?:https?:|\/\/)/i, "external media/frame URL"],
+  [/\bfetch\s*\(/i, "fetch() network call"],
+  [/\bXMLHttpRequest\b/i, "XMLHttpRequest network call"],
+  [/\bWebSocket\b/i, "WebSocket network call"],
+  [/\bEventSource\b/i, "EventSource network call"],
+  [/\bsendBeacon\s*\(/i, "navigator.sendBeacon call"],
+  [/http-equiv\s*=\s*['"]?content-security-policy/i, "embedded CSP override"],
+];
+
+function checkPreviewSafety(content: string): string[] {
+  return PREVIEW_FORBIDDEN_PATTERNS.filter(([re]) => re.test(content)).map(([, label]) => label);
+}
+
 /**
  * Lightweight static syntax sanity check for Python source files in Node.js.
  * Checks balanced delimiters and unclosed string literals without executing code.
@@ -125,7 +141,7 @@ export function verifyCandidate(
     if (content === undefined) continue;
     try {
       validateDependencyManifest(manifestPath, content);
-      record(`dependencies:${manifestPath}`, true, "Manifest uses approved dependencies.");
+      record(`dependencies:${manifestPath}`, true, "Manifest uses approved dependencies and safe scripts.");
     } catch (err) {
       record(
         `dependencies:${manifestPath}`,
@@ -133,6 +149,18 @@ export function verifyCandidate(
         err instanceof Error ? err.message : String(err)
       );
     }
+  }
+
+  const previewHtml = byPath.get("frontend/preview.html");
+  if (previewHtml !== undefined) {
+    const issues = checkPreviewSafety(previewHtml);
+    record(
+      "preview_safety",
+      issues.length === 0,
+      issues.length === 0
+        ? "preview.html is self-contained with no external scripts or network calls."
+        : `Unsafe preview.html constructs detected: ${issues.join(", ")}`
+    );
   }
 
   const syntaxErrors: string[] = [];

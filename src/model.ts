@@ -400,13 +400,14 @@ export class LocalPreviewModel implements StructuredModel {
     }
 
     const review: QualityReview = {
-      summary: "No blocking issues detected. Static checks, path policies, dependency allowlists, and sandboxed preview.html are in place.",
+      summary:
+        "Template preview mode (OLLAMA_BASE_URL is unset): this candidate was built from built-in starter templates, not reviewed by qwen2.5-coder:7b.",
       findings: [
         {
           severity: "info",
           path: "backend/app/main.py",
           line: 14,
-          finding: "Configure DATABASE_URL via environment variable or local .env file before running against PostgreSQL.",
+          finding: "Set OLLAMA_BASE_URL=http://127.0.0.1:11434 in .env for real local AI generation and review.",
         },
         {
           severity: "info",

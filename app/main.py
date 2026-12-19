@@ -69,7 +69,7 @@ def create_app(
     store: RunStore | None = None,
 ) -> FastAPI:
     config = settings or Settings()
-    runtime: dict[str, Any] = {"tasks": {}}
+    runtime: dict[str, Any] = {"tasks": {}, "shutting_down": False}
 
     async def verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
         if config.api_key and not hmac.compare_digest(x_api_key or "", config.api_key):
@@ -107,11 +107,13 @@ def create_app(
                     timeout=remaining_seconds,
                 )
             elif recover:
+                cfg = {"configurable": {"thread_id": run_id}}
+                snapshot = await runtime["graph"].aget_state(cfg)
+                recover_input = None if (snapshot and snapshot.values) else (run.get("state") or initial_state)
+                if recover_input is None and not (snapshot and snapshot.values):
+                    raise RuntimeError("No checkpoint or saved state available to recover run")
                 result = await asyncio.wait_for(
-                    runtime["graph"].ainvoke(
-                        None,
-                        config={"configurable": {"thread_id": run_id}},
-                    ),
+                    runtime["graph"].ainvoke(recover_input, config=cfg),
                     timeout=remaining_seconds,
                 )
             else:
@@ -134,7 +136,8 @@ def create_app(
                     "Run ended in an unexpected state and was stopped.",
                 )
         except asyncio.CancelledError:
-            await progress(run_id, "run", "cancelled", "Run cancellation was requested.")
+            if not runtime.get("shutting_down"):
+                await progress(run_id, "run", "cancelled", "Run cancellation was requested.")
             raise
         except TimeoutError:
             current = runtime["store"].get_run(run_id)
@@ -193,6 +196,7 @@ def create_app(
                     execute_graph(run_id, recover=True)
                 )
             yield
+            runtime["shutting_down"] = True
             tasks = list(runtime["tasks"].values())
             for task in tasks:
                 task.cancel()
@@ -417,11 +421,16 @@ def create_app(
         run = runtime["store"].get_run(run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Run not found")
+        if run["status"] != "approved":
+            raise HTTPException(
+                status_code=409,
+                detail="Run must be explicitly approved before exporting a ZIP archive.",
+            )
         files = (run.get("state") or {}).get("candidate") or []
         if not files:
             raise HTTPException(
                 status_code=409,
-                detail="No generated files are available yet for this run.",
+                detail="No generated files are available for this run.",
             )
         plan_title = ((run.get("state") or {}).get("plan") or {}).get("title") or "site-studio-app"
         filename = f"{_slugify(plan_title)}.zip"

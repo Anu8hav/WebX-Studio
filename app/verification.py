@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from typing import Any
 
 from app.policy import validate_candidate_paths, validate_dependency_manifest
@@ -19,6 +20,26 @@ REQUIRED_FILES = {
     "backend/seed.py",
     "backend/tests/test_api.py",
 }
+
+_PREVIEW_FORBIDDEN_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"<script[^>]+src\s*=", re.IGNORECASE), "external script src"),
+    (re.compile(r"<link[^>]+href\s*=\s*['\"]?\s*(?:https?:|//)", re.IGNORECASE), "external stylesheet/link"),
+    (re.compile(r"<(?:img|iframe|object|embed|audio|video|source)[^>]+(?:src|data)\s*=\s*['\"]?\s*(?:https?:|//)", re.IGNORECASE), "external media/frame URL"),
+    (re.compile(r"\bfetch\s*\(", re.IGNORECASE), "fetch() network call"),
+    (re.compile(r"\bXMLHttpRequest\b", re.IGNORECASE), "XMLHttpRequest network call"),
+    (re.compile(r"\bWebSocket\b", re.IGNORECASE), "WebSocket network call"),
+    (re.compile(r"\bEventSource\b", re.IGNORECASE), "EventSource network call"),
+    (re.compile(r"\bsendBeacon\s*\(", re.IGNORECASE), "navigator.sendBeacon call"),
+    (re.compile(r"http-equiv\s*=\s*['\"]?content-security-policy", re.IGNORECASE), "embedded CSP override"),
+]
+
+
+def _check_preview_safety(content: str) -> list[str]:
+    findings: list[str] = []
+    for pattern, label in _PREVIEW_FORBIDDEN_PATTERNS:
+        if pattern.search(content):
+            findings.append(label)
+    return findings
 
 
 def verify_candidate(files: list[dict[str, Any]], acceptance_checks: list[str]) -> dict[str, Any]:
@@ -49,9 +70,19 @@ def verify_candidate(files: list[dict[str, Any]], acceptance_checks: list[str]) 
             continue
         try:
             validate_dependency_manifest(manifest_path, by_path[manifest_path])
-            record(f"dependencies:{manifest_path}", True, "Manifest uses approved dependencies.")
+            record(f"dependencies:{manifest_path}", True, "Manifest uses approved dependencies and safe scripts.")
         except (ValueError, json.JSONDecodeError) as exc:
             record(f"dependencies:{manifest_path}", False, str(exc))
+
+    if "frontend/preview.html" in by_path:
+        preview_issues = _check_preview_safety(by_path["frontend/preview.html"])
+        record(
+            "preview_safety",
+            not preview_issues,
+            "preview.html is self-contained with no external scripts or network calls."
+            if not preview_issues
+            else "Unsafe preview.html constructs detected: " + ", ".join(preview_issues),
+        )
 
     syntax_errors = []
     for path, content in by_path.items():

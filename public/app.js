@@ -254,10 +254,25 @@
     copyFileBtn.disabled = false;
   }
 
-  function renderFiles(files) {
+  const PREVIEW_CSP =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none';";
+
+  function withPreviewCsp(rawHtml) {
+    const stripped = String(rawHtml || "").replace(
+      /<meta[^>]+http-equiv\s*=\s*['"]?content-security-policy['"]?[^>]*>/gi,
+      ""
+    );
+    const metaTag = '<meta http-equiv="Content-Security-Policy" content="' + PREVIEW_CSP + '">';
+    if (/<head[^>]*>/i.test(stripped)) {
+      return stripped.replace(/<head[^>]*>/i, (match) => match + "\n  " + metaTag);
+    }
+    return "<!doctype html><html><head>" + metaTag + "</head><body>" + stripped + "</body></html>";
+  }
+
+  function renderFiles(files, runStatus) {
     activeFiles = Array.isArray(files) ? files : [];
     fileCountLabel.textContent = activeFiles.length + (activeFiles.length === 1 ? " file" : " files");
-    topExportBtn.disabled = activeFiles.length === 0;
+    topExportBtn.disabled = !(activeFiles.length > 0 && runStatus === "approved");
     fileTree.replaceChildren();
     if (!activeFiles.length) {
       const empty = document.createElement("div");
@@ -282,13 +297,13 @@
       activeFiles[0];
     selectFile(next.path);
 
-    // Update live preview if preview.html is present
+    // Update live preview if preview.html is present (always wrapped with strict CSP)
     const previewFile = activeFiles.find((f) => f.path === "frontend/preview.html");
     if (previewFile && previewFile.content && previewFile.content !== activePreviewHtml) {
       activePreviewHtml = previewFile.content;
       previewEmpty.hidden = true;
       previewFrameWrap.hidden = false;
-      previewIframe.srcdoc = activePreviewHtml;
+      previewIframe.srcdoc = withPreviewCsp(activePreviewHtml);
       reloadPreviewBtn.disabled = false;
       downloadPreviewBtn.disabled = false;
       fullscreenPreviewBtn.disabled = false;
@@ -435,7 +450,7 @@
     reviewGate.hidden = status !== "awaiting_review";
 
     renderPlan(state);
-    renderFiles(state.candidate || []);
+    renderFiles(state.candidate || [], status);
 
     if (status === "awaiting_plan") {
       switchTab("plan");
@@ -546,7 +561,7 @@
     activityList.replaceChildren();
     eventCount = 0;
     eventCountEl.textContent = "0 events";
-    renderFiles([]);
+    renderFiles([], "queued");
     planScroll.innerHTML = '<div class="preview-empty"><h2>Planning your application...</h2><p>The supervisor and architecture agents are preparing the structured contract.</p></div>';
 
     runActive = true;
@@ -820,8 +835,13 @@
   async function initHealth() {
     try {
       const h = await apiJson("/healthz");
-      modelModeLabel.textContent =
-        h.model_mode === "ollama" ? "Ollama live" : "Preview adapter";
+      const isLive = h.model_mode === "ollama";
+      modelModeLabel.textContent = isLive
+        ? "Ollama live"
+        : "Template preview (OLLAMA_BASE_URL unset)";
+      modelModeLabel.title = isLive
+        ? "Connected to local Ollama model: " + (h.model_name || "")
+        : "Using built-in deterministic templates, NOT live AI generation. Set OLLAMA_BASE_URL in .env to run qwen2.5-coder:7b.";
       if (h.api_key_required) keyConfig.hidden = false;
     } catch {
       modelModeLabel.textContent = "Offline";
@@ -874,7 +894,7 @@
 
   reloadPreviewBtn.addEventListener("click", () => {
     if (activePreviewHtml) {
-      previewIframe.srcdoc = activePreviewHtml;
+      previewIframe.srcdoc = withPreviewCsp(activePreviewHtml);
       showToast("Preview reloaded");
     }
   });

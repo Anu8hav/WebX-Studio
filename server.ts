@@ -466,9 +466,15 @@ app.get("/v1/runs/:runId/export.zip", verifyApiKey, (req: Request, res: Response
     res.status(404).json({ detail: "Run not found" });
     return;
   }
+  if (run.status !== "approved") {
+    res.status(409).json({
+      detail: "Run must be explicitly approved before exporting a ZIP archive.",
+    });
+    return;
+  }
   const files = run.state.candidate ?? [];
   if (files.length === 0) {
-    res.status(409).json({ detail: "No generated files are available yet for this run." });
+    res.status(409).json({ detail: "No generated files are available for this run." });
     return;
   }
   const slug = (run.state.plan?.title ?? "site-studio-app")
