@@ -6,7 +6,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
+# Explicit path: find_dotenv() inspects the caller's stack and fails when the
+# caller is stdin (`python -`), so never rely on implicit discovery.
+load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 
 @dataclass(frozen=True)
@@ -19,7 +21,7 @@ class Settings:
         "OLLAMA_BASE_URL",
         "http://localhost:11434",
     ).rstrip("/")
-    ollama_model: str = os.getenv("OLLAMA_MODEL", "qwen3.5:9b")
+    ollama_model: str = os.getenv("OLLAMA_MODEL", "qwen2.5-coder:7b")
     ollama_api_key: str = os.getenv("OLLAMA_API_KEY", "")
     ollama_think: bool = os.getenv("OLLAMA_THINK", "false").strip().lower() in {
         "1",

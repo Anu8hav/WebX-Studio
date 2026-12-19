@@ -4,9 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SUPPORTED_STACK = "react-fastapi-postgres"
+SUPPORTED_STACK = "vue-fastapi-postgres"
 UNSUPPORTED_STACK_MESSAGE = (
-    "I can currently generate projects using a React frontend and a FastAPI backend "
+    "I can currently generate projects using a Vue.js frontend and a FastAPI backend "
     "with PostgreSQL. Please submit a request for that stack."
 )
 
@@ -63,15 +63,15 @@ class FilePatch(StrictModel):
 
 
 class CodeBundle(StrictModel):
-    files: list[FilePatch] = Field(min_length=1, max_length=30)
+    files: list[FilePatch] = Field(min_length=1, max_length=50)
     summary: str = Field(min_length=3, max_length=1_000)
 
     @model_validator(mode="after")
     def validate_total_size_and_unique_paths(self) -> CodeBundle:
         if len({file.path for file in self.files}) != len(self.files):
             raise ValueError("A candidate cannot contain duplicate file paths")
-        if sum(len(file.content.encode("utf-8")) for file in self.files) > 400_000:
-            raise ValueError("Candidate content exceeds the 400 KB run limit")
+        if sum(len(file.content.encode("utf-8")) for file in self.files) > 600_000:
+            raise ValueError("Candidate content exceeds the 600 KB run limit")
         return self
 
 
