@@ -1,0 +1,443 @@
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import re
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, AsyncGenerator, AsyncIterator, Callable, Coroutine
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from app import prompts
+from app.graph import build_graph, resume_graph
+from app.model import ModelServiceError, create_model
+from app.policy import (
+    ALLOWED_NPM_DEPENDENCIES,
+    ALLOWED_PYTHON_DEPENDENCIES,
+    ALLOWED_ROOTS,
+    ALLOWED_ROOT_FILES,
+    unsupported_stack_message,
+    unsupported_stack_requested,
+)
+from app.schemas import (
+    CandidateReviewBody,
+    PlanApprovalBody,
+    RunAcceptedResponse,
+    RunRequest,
+    SUPPORTED_STACK,
+)
+from app.settings import Settings
+from app.store import RunStore
+from app.zip_export import build_zip_bytes
+
+logger = logging.getLogger("site_studio_orchestrator")
+_TERMINAL_STATES = {"approved", "rejected", "failed", "cancelled"}
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+_PUBLIC_DIR = _ROOT_DIR / "public"
+_DOCS_DIR = _ROOT_DIR / "docs"
+_BENCHMARK_PATH = _ROOT_DIR / "benchmark" / "tasks.json"
+
+_DOC_REGISTRY = [
+    ("complete-local-guide", "Complete Local Setup & Files", "COMPLETE_LOCAL_GUIDE.md"),
+    ("workflow-walkthrough", "Step-by-Step Workflow", "WORKFLOW_WALKTHROUGH.md"),
+    ("local-ollama", "Local Ollama (qwen2.5-coder:7b)", "LOCAL_OLLAMA_SETUP.md"),
+    ("live-preview", "Live Preview Architecture", "LIVE_PREVIEW_ARCHITECTURE.md"),
+    ("azure-deployment", "Azure Cloud Deployment", "AZURE_DEPLOYMENT.md"),
+]
+
+
+def _plain_state(graph_result: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in graph_result.items() if key != "__interrupt__"}
+
+
+def _slugify(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return slug or "site-studio-app"
+
+
+def create_app(
+    settings: Settings | None = None,
+    model: Any | None = None,
+    store: RunStore | None = None,
+) -> FastAPI:
+    config = settings or Settings()
+    runtime: dict[str, Any] = {"tasks": {}}
+
+    async def verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
+        if config.api_key and not hmac.compare_digest(x_api_key or "", config.api_key):
+            raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+    async def progress(
+        run_id: str,
+        stage: str,
+        status: str,
+        message: str,
+        metadata: dict[str, str | int | bool] | None = None,
+    ) -> None:
+        runtime["store"].append_event(run_id, stage, status, message, metadata)
+
+    async def execute_graph(
+        run_id: str,
+        initial_state: dict[str, Any] | None = None,
+        decision: dict[str, Any] | None = None,
+        recover: bool = False,
+    ) -> None:
+        try:
+            run = runtime["store"].get_run(run_id)
+            if run is None:
+                raise RuntimeError("Run record disappeared before graph execution")
+            elapsed = (
+                datetime.now(timezone.utc) - datetime.fromisoformat(run["created_at"])
+            ).total_seconds()
+            remaining_seconds = config.max_run_duration_seconds - elapsed
+            if remaining_seconds <= 0:
+                raise TimeoutError("Run time budget exhausted")
+
+            if decision is not None:
+                result = await asyncio.wait_for(
+                    resume_graph(runtime["graph"], run_id, decision),
+                    timeout=remaining_seconds,
+                )
+            elif recover:
+                result = await asyncio.wait_for(
+                    runtime["graph"].ainvoke(
+                        None,
+                        config={"configurable": {"thread_id": run_id}},
+                    ),
+                    timeout=remaining_seconds,
+                )
+            else:
+                result = await asyncio.wait_for(
+                    runtime["graph"].ainvoke(
+                        initial_state,
+                        config={"configurable": {"thread_id": run_id}},
+                    ),
+                    timeout=remaining_seconds,
+                )
+
+            result = _plain_state(result)
+            run_status = result.get("status", "failed")
+            runtime["store"].update_run(run_id, run_status, result)
+            if run_status not in {"awaiting_plan", "awaiting_review"} | _TERMINAL_STATES:
+                await progress(
+                    run_id,
+                    "run",
+                    "failed",
+                    "Run ended in an unexpected state and was stopped.",
+                )
+        except asyncio.CancelledError:
+            await progress(run_id, "run", "cancelled", "Run cancellation was requested.")
+            raise
+        except TimeoutError:
+            current = runtime["store"].get_run(run_id)
+            run_state = current["state"] if current else {}
+            run_state["error_category"] = "run_time_budget_exhausted"
+            runtime["store"].update_run(run_id, "failed", run_state)
+            await progress(run_id, "run", "failed", "Run time budget was exhausted.")
+        except Exception as exc:
+            logger.error("Run %s failed (%s): %s", run_id, type(exc).__name__, exc)
+            current = runtime["store"].get_run(run_id)
+            run_state = current["state"] if current else {}
+            failure_message = "Run failed. Check model connectivity or service diagnostics."
+            if isinstance(exc, (ModelServiceError, ValueError)):
+                failure_message = str(exc)
+                run_state["error_detail"] = failure_message
+            run_state["error_category"] = (
+                "model_unavailable" if isinstance(exc, ModelServiceError) else "orchestration_error"
+            )
+            runtime["store"].update_run(run_id, "failed", run_state)
+            await progress(run_id, "run", "failed", failure_message)
+        finally:
+            runtime["tasks"].pop(run_id, None)
+
+    def launch(run_id: str, coro_factory: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        current_task = runtime["tasks"].get(run_id)
+        if current_task and not current_task.done():
+            raise HTTPException(status_code=409, detail="This run is already processing")
+        if len(runtime["tasks"]) >= config.max_runs_per_process:
+            raise HTTPException(status_code=429, detail="Run capacity is currently full")
+        runtime["tasks"][run_id] = asyncio.create_task(coro_factory())
+
+    async def launch_resume(run_id: str, decision: dict[str, Any]) -> None:
+        current_task = runtime["tasks"].get(run_id)
+        if current_task and not current_task.done():
+            await current_task
+        launch(run_id, lambda: execute_graph(run_id, decision=decision))
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+        config.state_dir.mkdir(parents=True, exist_ok=True)
+        config.validate()
+        active_store = store or RunStore(config.database_path)
+        active_model = model or create_model(config)
+        runtime["store"] = active_store
+        runtime["model"] = active_model
+        async with AsyncSqliteSaver.from_conn_string(str(config.checkpoint_path)) as checkpointer:
+            runtime["graph"] = build_graph(
+                active_model,
+                progress,
+                config.max_repairs,
+                checkpointer,
+            )
+            for recoverable in active_store.recoverable_runs():
+                run_id = recoverable["run_id"]
+                runtime["tasks"][run_id] = asyncio.create_task(
+                    execute_graph(run_id, recover=True)
+                )
+            yield
+            tasks = list(runtime["tasks"].values())
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    application = FastAPI(
+        title="Site Studio Agent Orchestrator",
+        version="0.2.0",
+        description="Enterprise six-agent orchestration for Vue.js 3 + FastAPI + PostgreSQL prototypes.",
+        lifespan=lifespan,
+    )
+    application.state.runtime = runtime
+    application.state.settings = config
+
+    @application.get("/healthz")
+    async def healthz(response: Response) -> dict[str, Any]:
+        if not runtime.get("graph"):
+            response.status_code = 503
+            return {"status": "starting"}
+        active_model = runtime["model"]
+        return {
+            "status": "ok",
+            "stack": SUPPORTED_STACK,
+            "model_mode": getattr(active_model, "mode", "custom"),
+            "model_name": getattr(active_model, "model_name", config.ollama_model),
+            "api_key_required": bool(config.api_key),
+        }
+
+    @application.get("/v1/meta", dependencies=[Depends(verify_api_key)])
+    async def get_meta() -> dict[str, Any]:
+        active_model = runtime["model"]
+        return {
+            "stack": SUPPORTED_STACK,
+            "stack_label": "Vue.js 3 (Vite) + FastAPI + PostgreSQL",
+            "model_mode": getattr(active_model, "mode", "custom"),
+            "model_name": getattr(active_model, "model_name", config.ollama_model),
+            "ollama_model": config.ollama_model,
+            "ollama_configured": bool(config.ollama_base_url),
+            "max_repairs": config.max_repairs,
+            "max_runs_per_process": config.max_runs_per_process,
+            "agents": [
+                {"id": "supervisor", "name": "Supervisor", "description": "Scopes request and flags only blocking unknowns.", "prompt": prompts.SUPERVISOR},
+                {"id": "architecture", "name": "Architecture", "description": "Creates editable UI, entity, API, and check contract.", "prompt": prompts.ARCHITECT},
+                {"id": "code_generation", "name": "Code generation", "description": "Emits Vue 3, FastAPI, PostgreSQL, and preview.html.", "prompt": prompts.GENERATOR},
+                {"id": "testing", "name": "Testing", "description": "Runs static verification checks and proposes manual checks.", "prompt": prompts.TESTER},
+                {"id": "debugging", "name": "Debugging", "description": "Repairs failed checks within a strict repair budget.", "prompt": prompts.DEBUGGER},
+                {"id": "code_quality", "name": "Code quality", "description": "Reviews blockers, validation, and preview safety.", "prompt": prompts.QUALITY},
+            ],
+            "allowlists": {
+                "npm": sorted(ALLOWED_NPM_DEPENDENCIES),
+                "python": sorted(ALLOWED_PYTHON_DEPENDENCIES),
+                "roots": [*ALLOWED_ROOTS, *sorted(ALLOWED_ROOT_FILES)],
+            },
+        }
+
+    @application.get("/v1/benchmark/tasks", dependencies=[Depends(verify_api_key)])
+    async def get_benchmark_tasks() -> dict[str, Any]:
+        if not _BENCHMARK_PATH.exists():
+            return {"tasks": []}
+        return {"tasks": json.loads(_BENCHMARK_PATH.read_text(encoding="utf-8"))}
+
+    @application.get("/v1/docs", dependencies=[Depends(verify_api_key)])
+    async def get_docs() -> dict[str, Any]:
+        docs: list[dict[str, str]] = []
+        base = _DOCS_DIR.resolve()
+        for slug, title, filename in _DOC_REGISTRY:
+            candidate = (base / filename).resolve()
+            content = ""
+            if candidate.is_relative_to(base) and candidate.is_file():
+                content = candidate.read_text(encoding="utf-8")
+            docs.append({"slug": slug, "title": title, "content": content})
+        return {"docs": docs}
+
+    @application.get("/v1/runs", dependencies=[Depends(verify_api_key)])
+    async def list_runs() -> dict[str, Any]:
+        return {"runs": runtime["store"].list_runs(limit=20)}
+
+    @application.post(
+        "/v1/runs",
+        response_model=RunAcceptedResponse,
+        status_code=202,
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def create_run(
+        payload: RunRequest,
+        idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
+    ) -> RunAcceptedResponse:
+        if unsupported_stack_requested(payload.prompt):
+            raise HTTPException(status_code=422, detail=unsupported_stack_message())
+        run_id = str(uuid.uuid4())
+        initial_state = {
+            "run_id": run_id,
+            "project_id": payload.project_id,
+            "base_revision": payload.base_revision,
+            "prompt": payload.prompt,
+            "stack": SUPPORTED_STACK,
+            "status": "queued",
+            "repair_count": 0,
+            "plan_approved": False,
+            "review_approved": False,
+            "export_eligible": False,
+        }
+        try:
+            actual_run_id, replay = runtime["store"].create_run(
+                run_id,
+                payload.project_id,
+                payload.base_revision,
+                payload.model_dump(mode="json"),
+                initial_state,
+                idempotency_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        if not replay:
+            try:
+                launch(
+                    actual_run_id,
+                    lambda: execute_graph(actual_run_id, initial_state=initial_state),
+                )
+            except HTTPException:
+                await progress(
+                    actual_run_id,
+                    "run",
+                    "failed",
+                    "Run capacity is currently full; submit the request again with a new key.",
+                )
+                raise
+        current = runtime["store"].get_run(actual_run_id)
+        return RunAcceptedResponse(
+            run_id=actual_run_id,
+            status=current["status"] if current else "queued",
+            idempotent_replay=replay,
+        )
+
+    @application.get("/v1/runs/{run_id}", dependencies=[Depends(verify_api_key)])
+    async def get_run(run_id: str) -> dict[str, Any]:
+        result = runtime["store"].get_run(run_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        task = runtime["tasks"].get(run_id)
+        if (
+            result["status"] in {"awaiting_plan", "awaiting_review"}
+            and task
+            and not task.done()
+        ):
+            await task
+            result = runtime["store"].get_run(run_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        return result
+
+    @application.get("/v1/runs/{run_id}/events", dependencies=[Depends(verify_api_key)])
+    async def run_events(
+        run_id: str,
+        request: Request,
+        after: int = 0,
+    ) -> StreamingResponse:
+        if runtime["store"].get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+
+        async def event_stream() -> AsyncIterator[str]:
+            cursor = after
+            while not await request.is_disconnected():
+                events = runtime["store"].get_events(run_id, cursor)
+                for event in events:
+                    cursor = event["sequence"]
+                    yield f"id: {cursor}\nevent: progress\ndata: {json.dumps(event)}\n\n"
+                run = runtime["store"].get_run(run_id)
+                if run and run["status"] in _TERMINAL_STATES:
+                    break
+                if not events:
+                    yield ": keep-alive\n\n"
+                await asyncio.sleep(0.4)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @application.post(
+        "/v1/runs/{run_id}/plan-approval",
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def approve_plan(run_id: str, payload: PlanApprovalBody) -> dict[str, str]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        if run["status"] != "awaiting_plan":
+            raise HTTPException(status_code=409, detail="Run is not waiting for plan approval")
+        await launch_resume(run_id, payload.model_dump(mode="json"))
+        return {"run_id": run_id, "status": "resuming"}
+
+    @application.post("/v1/runs/{run_id}/review", dependencies=[Depends(verify_api_key)])
+    async def review_candidate(run_id: str, payload: CandidateReviewBody) -> dict[str, str]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        if run["status"] != "awaiting_review":
+            raise HTTPException(status_code=409, detail="Run is not waiting for candidate review")
+        await launch_resume(run_id, payload.model_dump(mode="json"))
+        return {"run_id": run_id, "status": "resuming"}
+
+    @application.post("/v1/runs/{run_id}/cancel", dependencies=[Depends(verify_api_key)])
+    async def cancel_run(run_id: str) -> dict[str, str]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        if run["status"] in _TERMINAL_STATES:
+            raise HTTPException(status_code=409, detail="Run is already complete")
+        task = runtime["tasks"].get(run_id)
+        if task and not task.done():
+            task.cancel()
+        else:
+            await progress(run_id, "run", "cancelled", "Run cancellation was requested.")
+        return {"run_id": run_id, "status": "cancelling"}
+
+    @application.get("/v1/runs/{run_id}/export.zip", dependencies=[Depends(verify_api_key)])
+    async def export_zip(run_id: str) -> Response:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        files = (run.get("state") or {}).get("candidate") or []
+        if not files:
+            raise HTTPException(
+                status_code=409,
+                detail="No generated files are available yet for this run.",
+            )
+        plan_title = ((run.get("state") or {}).get("plan") or {}).get("title") or "site-studio-app"
+        filename = f"{_slugify(plan_title)}.zip"
+        zip_bytes = build_zip_bytes(files)
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # Mount the Studio UI at /mock and / (mounted last so API routes take priority)
+    if _PUBLIC_DIR.is_dir():
+        application.mount("/mock", StaticFiles(directory=_PUBLIC_DIR, html=True), name="studio-mock")
+        application.mount("/", StaticFiles(directory=_PUBLIC_DIR, html=True), name="studio-ui")
+
+    return application
+
+
+app = create_app()
