@@ -70,25 +70,58 @@
           </details>
         </div>
 
-        <!-- Gate 1: Plan Approval -->
+        <!-- Gate 1: Plan Approval & Refinement -->
         <section class="gate-box" id="plan-gate" hidden aria-labelledby="plan-gate-heading">
           <div class="gate-kicker">Approval gate 1 of 2</div>
-          <h2 id="plan-gate-heading">Approve architecture plan</h2>
-          <p>Inspect the proposed UI pages, entities, and API endpoints before generating code.</p>
-          <div class="gate-buttons">
-            <button type="button" class="btn btn-primary" id="approve-plan-btn">Approve plan</button>
-            <button type="button" class="btn btn-secondary" id="reject-plan-btn">Reject</button>
+          <h2 id="plan-gate-heading">Review &amp; refine plan</h2>
+          <p>Review the architecture contract, pick a visual direction, and add any extra requirements before generating code.</p>
+          <div class="gate-questions" id="plan-questions-wrap" hidden>
+            <div class="gate-sub-label">Questions &amp; optional additions</div>
+            <ul class="gate-question-list" id="plan-questions-list"></ul>
+          </div>
+          <div class="gate-sub-label">Visual direction</div>
+          <div class="style-chip-row" id="style-chip-row" role="group" aria-label="Visual direction presets">
+            <button type="button" class="style-chip active" data-style="Clean Light SaaS">Clean Light SaaS</button>
+            <button type="button" class="style-chip" data-style="Warm Editorial">Warm Editorial</button>
+            <button type="button" class="style-chip" data-style="Deep Slate Dark">Deep Slate Dark</button>
+            <button type="button" class="style-chip" data-style="Emerald Studio">Emerald Studio</button>
+          </div>
+          <label for="plan-feedback-input" class="gate-sub-label">Additional requirements or plan changes</label>
+          <textarea
+            id="plan-feedback-input"
+            class="gate-textarea"
+            rows="3"
+            maxlength="2000"
+            placeholder="e.g. Add priority badges, upvote button, sorting by votes, and a due date field..."
+          ></textarea>
+          <div class="gate-actions-stack">
+            <button type="button" class="btn btn-primary" id="approve-plan-btn">Approve &amp; generate</button>
+            <div class="gate-buttons">
+              <button type="button" class="btn btn-secondary" id="revise-plan-btn">Revise plan</button>
+              <button type="button" class="btn btn-secondary" id="reject-plan-btn">Reject</button>
+            </div>
           </div>
         </section>
 
-        <!-- Gate 2: Candidate Review -->
+        <!-- Gate 2: Candidate Review & Revision -->
         <section class="gate-box" id="review-gate" hidden aria-labelledby="review-gate-heading">
           <div class="gate-kicker">Approval gate 2 of 2</div>
           <h2 id="review-gate-heading">Review generated app</h2>
           <p id="review-summary">Interact with the live preview and inspect generated files before approving.</p>
-          <div class="gate-buttons">
+          <label for="review-feedback-input" class="gate-sub-label">Request design or feature changes</label>
+          <textarea
+            id="review-feedback-input"
+            class="gate-textarea"
+            rows="3"
+            maxlength="2000"
+            placeholder="e.g. Make cards more spacious, switch to dark theme, add CSV export or sorting..."
+          ></textarea>
+          <div class="gate-actions-stack">
             <button type="button" class="btn btn-primary" id="approve-candidate-btn">Approve</button>
-            <button type="button" class="btn btn-secondary" id="reject-candidate-btn">Reject</button>
+            <div class="gate-buttons">
+              <button type="button" class="btn btn-secondary" id="revise-candidate-btn">Apply changes</button>
+              <button type="button" class="btn btn-secondary" id="reject-candidate-btn">Reject</button>
+            </div>
           </div>
         </section>
 

@@ -34,12 +34,40 @@ _PREVIEW_FORBIDDEN_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+_STYLE_RE = re.compile(r"<style[^>]*>([\s\S]*?)</style>", re.IGNORECASE)
+_SCRIPT_RE = re.compile(r"<script[^>]*>([\s\S]*?)</script>", re.IGNORECASE)
+_BODY_RE = re.compile(r"<body[^>]*>([\s\S]*?)</body>", re.IGNORECASE)
+_INTERACTIVE_RE = re.compile(r"<(?:button|input|select|textarea|form)\b", re.IGNORECASE)
+_EMPTY_APP_SHELL_RE = re.compile(r'<div[^>]+id\s*=\s*["\']app["\'][^>]*>\s*</div>', re.IGNORECASE)
+
+
 def _check_preview_safety(content: str) -> list[str]:
     findings: list[str] = []
     for pattern, label in _PREVIEW_FORBIDDEN_PATTERNS:
         if pattern.search(content):
             findings.append(label)
     return findings
+
+
+def _check_preview_quality(content: str) -> list[str]:
+    issues: list[str] = []
+    css_len = sum(len(match.group(1).strip()) for match in _STYLE_RE.finditer(content))
+    js_len = sum(len(match.group(1).strip()) for match in _SCRIPT_RE.finditer(content))
+    body_match = _BODY_RE.search(content)
+    body_raw = body_match.group(1) if body_match else content
+    body_no_scripts = _SCRIPT_RE.sub("", _STYLE_RE.sub("", body_raw)).strip()
+
+    if css_len < 350:
+        issues.append("missing or minimal inline <style> block (needs polished CSS design system)")
+    if js_len < 350:
+        issues.append("missing or minimal inline <script> block (needs seeded interactive CRUD logic)")
+    if not _INTERACTIVE_RE.search(body_no_scripts):
+        issues.append("no interactive controls (<button>, <input>, <select>, or <form>) found")
+    if _EMPTY_APP_SHELL_RE.search(body_no_scripts) and len(re.sub(r"\s+", "", body_no_scripts)) < 160:
+        issues.append("bare empty <div id=\"app\"></div> mount shell instead of complete preview UI")
+    if re.search(r">\s*Loading\.\.\.\s*<", body_no_scripts, re.IGNORECASE):
+        issues.append("static 'Loading...' placeholder detected in preview.html body")
+    return issues
 
 
 def verify_candidate(files: list[dict[str, Any]], acceptance_checks: list[str]) -> dict[str, Any]:
@@ -82,6 +110,14 @@ def verify_candidate(files: list[dict[str, Any]], acceptance_checks: list[str]) 
             "preview.html is self-contained with no external scripts or network calls."
             if not preview_issues
             else "Unsafe preview.html constructs detected: " + ", ".join(preview_issues),
+        )
+        quality_issues = _check_preview_quality(by_path["frontend/preview.html"])
+        record(
+            "preview_quality",
+            not quality_issues,
+            "preview.html includes inline styling, interactive controls, and seeded client logic."
+            if not quality_issues
+            else "Incomplete preview.html UI detected: " + "; ".join(quality_issues),
         )
 
     syntax_errors = []

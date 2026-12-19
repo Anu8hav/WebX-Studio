@@ -248,7 +248,11 @@ def build_architecture_contract(prompt: str) -> dict[str, Any]:
             "Target stack is fixed to Vue.js 3 (Vite), FastAPI, and PostgreSQL.",
             "Self-contained frontend/preview.html mirrors the UI for zero-build sandboxed preview.",
         ],
-        "clarifying_questions": [],
+        "clarifying_questions": [
+            f"Would you like extra fields on each {spec['entity_singular'].lower()} (such as priority badge, tags, or due date)?",
+            "Which visual direction should we use: Clean Light SaaS, Warm Editorial, Deep Slate Dark, or Emerald Studio?",
+            f"Would you like sorting controls or quick status toggle actions on {spec['entity_plural'].lower()}?",
+        ],
     }
 
 

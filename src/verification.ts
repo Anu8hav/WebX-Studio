@@ -27,8 +27,42 @@ const PREVIEW_FORBIDDEN_PATTERNS: Array<[RegExp, string]> = [
   [/http-equiv\s*=\s*['"]?content-security-policy/i, "embedded CSP override"],
 ];
 
+const STYLE_RE = /<style[^>]*>([\s\S]*?)<\/style>/gi;
+const SCRIPT_RE = /<script[^>]*>([\s\S]*?)<\/script>/gi;
+const BODY_RE = /<body[^>]*>([\s\S]*?)<\/body>/i;
+const INTERACTIVE_RE = /<(?:button|input|select|textarea|form)\b/i;
+const EMPTY_APP_SHELL_RE = /<div[^>]+id\s*=\s*["']app["'][^>]*>\s*<\/div>/i;
+
 function checkPreviewSafety(content: string): string[] {
   return PREVIEW_FORBIDDEN_PATTERNS.filter(([re]) => re.test(content)).map(([, label]) => label);
+}
+
+function checkPreviewQuality(content: string): string[] {
+  const issues: string[] = [];
+  let cssLen = 0;
+  for (const m of content.matchAll(STYLE_RE)) cssLen += (m[1] ?? "").trim().length;
+  let jsLen = 0;
+  for (const m of content.matchAll(SCRIPT_RE)) jsLen += (m[1] ?? "").trim().length;
+  const bodyMatch = BODY_RE.exec(content);
+  const bodyRaw = bodyMatch ? bodyMatch[1] : content;
+  const bodyNoScripts = bodyRaw.replace(STYLE_RE, "").replace(SCRIPT_RE, "").trim();
+
+  if (cssLen < 350) {
+    issues.push("missing or minimal inline <style> block (needs polished CSS design system)");
+  }
+  if (jsLen < 350) {
+    issues.push("missing or minimal inline <script> block (needs seeded interactive CRUD logic)");
+  }
+  if (!INTERACTIVE_RE.test(bodyNoScripts)) {
+    issues.push("no interactive controls (<button>, <input>, <select>, or <form>) found");
+  }
+  if (EMPTY_APP_SHELL_RE.test(bodyNoScripts) && bodyNoScripts.replace(/\s+/g, "").length < 160) {
+    issues.push('bare empty <div id="app"></div> mount shell instead of complete preview UI');
+  }
+  if (/>\s*Loading\.\.\.\s*</i.test(bodyNoScripts)) {
+    issues.push("static 'Loading...' placeholder detected in preview.html body");
+  }
+  return issues;
 }
 
 /**
@@ -160,6 +194,14 @@ export function verifyCandidate(
       issues.length === 0
         ? "preview.html is self-contained with no external scripts or network calls."
         : `Unsafe preview.html constructs detected: ${issues.join(", ")}`
+    );
+    const qualityIssues = checkPreviewQuality(previewHtml);
+    record(
+      "preview_quality",
+      qualityIssues.length === 0,
+      qualityIssues.length === 0
+        ? "preview.html includes inline styling, interactive controls, and seeded client logic."
+        : `Incomplete preview.html UI detected: ${qualityIssues.join("; ")}`
     );
   }
 

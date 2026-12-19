@@ -126,6 +126,27 @@ class VerificationAndZipTests(unittest.TestCase):
         preview_check = next(c for c in verification["checks"] if c["name"] == "preview_safety")
         self.assertFalse(preview_check["passed"])
 
+    def test_preview_quality_rejects_bare_empty_app_shell(self) -> None:
+        prompt = "Build a feedback board where users can create feedback and filter by status."
+        plan = build_architecture_contract(prompt)
+        bundle = build_candidate_bundle(prompt, plan)
+        good_verification = verify_candidate(bundle["files"], plan["acceptance_checks"])
+        good_quality = next(c for c in good_verification["checks"] if c["name"] == "preview_quality")
+        self.assertTrue(good_quality["passed"], good_quality["detail"])
+
+        bare_html = (
+            "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
+            "<title>Feedback Board</title></head><body><div id='app'></div></body></html>"
+        )
+        tampered = [
+            {"path": f["path"], "content": bare_html if f["path"] == "frontend/preview.html" else f["content"]}
+            for f in bundle["files"]
+        ]
+        bad_verification = verify_candidate(tampered, plan["acceptance_checks"])
+        self.assertFalse(bad_verification["passed"])
+        bad_quality = next(c for c in bad_verification["checks"] if c["name"] == "preview_quality")
+        self.assertFalse(bad_quality["passed"])
+
 
 class StoreTests(unittest.TestCase):
     def test_idempotency_and_mismatch(self) -> None:
@@ -176,15 +197,41 @@ class ApiWorkflowTests(unittest.TestCase):
                         time.sleep(0.05)
                     self.fail(f"Timed out waiting for {expected}")
 
-                wait_for("awaiting_plan")
+                initial_plan = wait_for("awaiting_plan")
+                self.assertTrue(initial_plan["state"]["plan"]["clarifying_questions"])
+
+                # Gate 1 HITL revision loop
                 self.assertEqual(
-                    client.post(f"/v1/runs/{run_id}/plan-approval", json={"approved": True}).status_code,
+                    client.post(
+                        f"/v1/runs/{run_id}/plan-approval",
+                        json={"approved": False, "revise": True, "feedback": "Add priority badges and Deep Slate Dark theme."},
+                    ).status_code,
+                    200,
+                )
+                revised_plan = wait_for("awaiting_plan")
+                self.assertIn("priority badges", revised_plan["state"]["plan"]["summary"].lower())
+
+                self.assertEqual(
+                    client.post(
+                        f"/v1/runs/{run_id}/plan-approval",
+                        json={"approved": True, "feedback": "Visual direction: Deep Slate Dark."},
+                    ).status_code,
                     200,
                 )
                 wait_for("awaiting_review")
 
                 # Export MUST be rejected until explicitly approved
                 self.assertEqual(client.get(f"/v1/runs/{run_id}/export.zip").status_code, 409)
+
+                # Gate 2 HITL request changes loop
+                self.assertEqual(
+                    client.post(
+                        f"/v1/runs/{run_id}/review",
+                        json={"approved": False, "request_changes": True, "feedback": "Add more breathing room on cards."},
+                    ).status_code,
+                    200,
+                )
+                wait_for("awaiting_review")
 
                 self.assertEqual(
                     client.post(f"/v1/runs/{run_id}/review", json={"approved": True}).status_code,

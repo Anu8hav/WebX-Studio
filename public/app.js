@@ -38,8 +38,13 @@
   const eventCountEl = document.getElementById("event-count");
   const activityList = document.getElementById("activity-list");
   const planGate = document.getElementById("plan-gate");
+  const planQuestionsWrap = document.getElementById("plan-questions-wrap");
+  const planQuestionsList = document.getElementById("plan-questions-list");
+  const planFeedbackInput = document.getElementById("plan-feedback-input");
   const reviewGate = document.getElementById("review-gate");
   const reviewSummary = document.getElementById("review-summary");
+  const reviewFeedbackInput = document.getElementById("review-feedback-input");
+  let selectedVisualStyle = "Clean Light SaaS";
   const previewEmpty = document.getElementById("preview-empty");
   const previewFrameWrap = document.getElementById("preview-frame-wrap");
   const previewIframe = document.getElementById("preview-iframe");
@@ -180,6 +185,7 @@
       setAgent("architecture", "Working");
     }
     if (stage === "plan_approval" && state === "awaiting_plan") setAgent("architecture", "Waiting");
+    if (stage === "plan_approval" && state === "planning") setAgent("architecture", "Working");
     if (stage === "plan_approval" && state === "generating") {
       setAgent("architecture", "Done");
       setAgent("code_generation", "Working");
@@ -208,6 +214,12 @@
       setAgent("code_quality", "Working");
     }
     if (stage === "human_review" && state === "awaiting_review") setAgent("code_quality", "Waiting");
+    if (stage === "human_review" && state === "generating") {
+      setAgent("code_quality", "Queued");
+      setAgent("testing", "Queued");
+      setAgent("debugging", "Queued");
+      setAgent("code_generation", "Working");
+    }
     if (stage === "human_review" && ["approved", "rejected"].includes(state)) setAgent("code_quality", "Done");
   }
 
@@ -376,6 +388,17 @@
       if (Array.isArray(state.plan.acceptance_checks)) {
         stack.appendChild(buildSectionCard("Acceptance checks", makeList(state.plan.acceptance_checks)));
       }
+      if (Array.isArray(state.plan.assumptions) && state.plan.assumptions.length) {
+        stack.appendChild(buildSectionCard("Assumptions", makeList(state.plan.assumptions)));
+      }
+      if (Array.isArray(state.plan.clarifying_questions) && state.plan.clarifying_questions.length) {
+        stack.appendChild(
+          buildSectionCard(
+            "Agent questions & optional additions (Gate 1)",
+            makeList(state.plan.clarifying_questions)
+          )
+        );
+      }
     }
 
     if (state.verification) {
@@ -448,6 +471,23 @@
 
     planGate.hidden = status !== "awaiting_plan";
     reviewGate.hidden = status !== "awaiting_review";
+
+    if (status === "awaiting_plan") {
+      const questions = (state.plan && Array.isArray(state.plan.clarifying_questions))
+        ? state.plan.clarifying_questions
+        : [];
+      planQuestionsList.replaceChildren();
+      if (questions.length) {
+        questions.forEach((q) => {
+          const li = document.createElement("li");
+          li.textContent = q;
+          planQuestionsList.appendChild(li);
+        });
+        planQuestionsWrap.hidden = false;
+      } else {
+        planQuestionsWrap.hidden = true;
+      }
+    }
 
     renderPlan(state);
     renderFiles(state.candidate || [], status);
@@ -592,16 +632,58 @@
     }
   }
 
-  async function sendDecision(endpoint, approved) {
+  function composePlanFeedback() {
+    const notes = planFeedbackInput.value.trim();
+    const styleNote = selectedVisualStyle
+      ? "Visual direction: " + selectedVisualStyle + "."
+      : "";
+    return [styleNote, notes].filter(Boolean).join(" ").trim();
+  }
+
+  async function sendDecision(endpoint, options) {
     if (!activeRunId) return;
+    const isPlan = endpoint === "plan-approval";
+    const approved = Boolean(options.approved);
+    const revise = Boolean(options.revise);
+    const requestChanges = Boolean(options.request_changes);
+    const feedback = typeof options.feedback === "string" ? options.feedback.trim() : "";
+
+    if (revise && !planFeedbackInput.value.trim() && !selectedVisualStyle) {
+      showToast("Add requirements or pick a visual direction first");
+      planFeedbackInput.focus();
+      return;
+    }
+    if (requestChanges && !feedback) {
+      showToast("Describe the design or feature changes you want first");
+      reviewFeedbackInput.focus();
+      return;
+    }
+
+    const body = isPlan
+      ? { approved, revise, feedback: feedback || undefined }
+      : { approved, request_changes: requestChanges, feedback: feedback || undefined };
+
     try {
       await apiJson("/v1/runs/" + encodeURIComponent(activeRunId) + "/" + endpoint, {
         method: "POST",
-        body: JSON.stringify({ approved }),
+        body: JSON.stringify(body),
       });
       planGate.hidden = true;
       reviewGate.hidden = true;
-      setStatus(approved ? "Resuming agents" : "Rejected", approved ? "running" : "error");
+      if (isPlan && (revise || approved)) planFeedbackInput.value = "";
+      if (!isPlan && requestChanges) reviewFeedbackInput.value = "";
+
+      if (revise) {
+        runActive = true;
+        setBusy(true);
+        setStatus("Revising plan", "running");
+      } else if (requestChanges) {
+        runActive = true;
+        setBusy(true);
+        setStatus("Applying changes", "running");
+      } else {
+        setStatus(approved ? "Resuming agents" : "Rejected", approved ? "running" : "error");
+      }
     } catch (err) {
       showToast(err.message);
     }
@@ -886,10 +968,31 @@
     if (!runActive) startRun();
   });
   cancelBtn.addEventListener("click", cancelActiveRun);
-  document.getElementById("approve-plan-btn").addEventListener("click", () => sendDecision("plan-approval", true));
-  document.getElementById("reject-plan-btn").addEventListener("click", () => sendDecision("plan-approval", false));
-  document.getElementById("approve-candidate-btn").addEventListener("click", () => sendDecision("review", true));
-  document.getElementById("reject-candidate-btn").addEventListener("click", () => sendDecision("review", false));
+  document.querySelectorAll(".style-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      document.querySelectorAll(".style-chip").forEach((c) => c.classList.toggle("active", c === chip));
+      selectedVisualStyle = chip.dataset.style || "Clean Light SaaS";
+    });
+  });
+
+  document.getElementById("approve-plan-btn").addEventListener("click", () =>
+    sendDecision("plan-approval", { approved: true, revise: false, feedback: composePlanFeedback() })
+  );
+  document.getElementById("revise-plan-btn").addEventListener("click", () =>
+    sendDecision("plan-approval", { approved: false, revise: true, feedback: composePlanFeedback() })
+  );
+  document.getElementById("reject-plan-btn").addEventListener("click", () =>
+    sendDecision("plan-approval", { approved: false, revise: false, feedback: planFeedbackInput.value.trim() })
+  );
+  document.getElementById("approve-candidate-btn").addEventListener("click", () =>
+    sendDecision("review", { approved: true, request_changes: false, feedback: reviewFeedbackInput.value.trim() })
+  );
+  document.getElementById("revise-candidate-btn").addEventListener("click", () =>
+    sendDecision("review", { approved: false, request_changes: true, feedback: reviewFeedbackInput.value.trim() })
+  );
+  document.getElementById("reject-candidate-btn").addEventListener("click", () =>
+    sendDecision("review", { approved: false, request_changes: false, feedback: reviewFeedbackInput.value.trim() })
+  );
   topExportBtn.addEventListener("click", downloadZip);
 
   reloadPreviewBtn.addEventListener("click", () => {

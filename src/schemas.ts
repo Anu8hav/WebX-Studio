@@ -144,12 +144,14 @@ export interface AgentState {
   clarifying_questions?: string[];
   plan?: ArchitectureContract;
   plan_approved: boolean;
+  plan_revise?: boolean;
   candidate?: Array<{ path: string; content: string }>;
   verification?: VerificationResult;
   manual_checks?: ManualCheck[];
   quality_review?: QualityReview | Record<string, never>;
   repair_count: number;
   review_approved: boolean;
+  review_revise?: boolean;
   feedback?: string;
   error_category?: string;
   error_detail?: string;

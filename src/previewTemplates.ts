@@ -363,7 +363,11 @@ export function buildArchitectureContract(prompt: string): ArchitectureContract 
       "Single-user local workspace mode; authentication can be layered later if needed.",
       "Self-contained frontend/preview.html mirrors the Vue UI for zero-build sandboxed preview.",
     ],
-    clarifying_questions: [],
+    clarifying_questions: [
+      `Would you like extra fields on each ${spec.entitySingular.toLowerCase()} (such as priority badge, tags, or due date)?`,
+      "Which visual direction should we use: Clean Light SaaS, Warm Editorial, Deep Slate Dark, or Emerald Studio?",
+      `Would you like sorting controls or quick status toggle actions on ${spec.entityPlural.toLowerCase()}?`,
+    ],
   };
 }
 

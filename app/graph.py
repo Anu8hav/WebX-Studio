@@ -37,12 +37,14 @@ class AgentState(TypedDict, total=False):
     clarifying_questions: list[str]
     plan: dict[str, Any]
     plan_approved: bool
+    plan_revise: bool
     candidate: list[dict[str, str]]
     verification: dict[str, Any]
     manual_checks: list[dict[str, str]]
     quality_review: dict[str, Any]
     repair_count: int
     review_approved: bool
+    review_revise: bool
     feedback: str
     error_category: str
     export_eligible: bool
@@ -154,13 +156,25 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         }
 
     async def architect(state: AgentState) -> dict[str, Any]:
+        is_revision = bool(state.get("plan_revise"))
         await _emit(
             progress,
             state,
             "architecture",
             "planning",
-            "Architecture contract is being prepared.",
+            "Refining architecture contract with your additional requirements."
+            if is_revision
+            else "Architecture contract is being prepared.",
         )
+        plan_context: dict[str, Any] = {
+            "prompt": state["prompt"],
+            "supervisor_summary": state.get("supervisor_summary", ""),
+            "clarifying_questions": state.get("clarifying_questions", []),
+            "target": state["stack"],
+        }
+        if is_revision and state.get("plan"):
+            plan_context["previous_plan"] = state["plan"]
+            plan_context["plan_feedback"] = state.get("feedback", "")
         plan = await _generate_with_progress(
             model,
             progress,
@@ -170,36 +184,51 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             "Architecture agent is still preparing the contract.",
             "architecture",
             prompts.ARCHITECT,
-            _json_context(
-                {
-                    "prompt": state["prompt"],
-                    "supervisor_summary": state.get("supervisor_summary", ""),
-                    "clarifying_questions": state.get("clarifying_questions", []),
-                    "target": state["stack"],
-                }
-            ),
+            _json_context(plan_context),
             ArchitectureContract,
         )
         plan_data = plan.model_dump(mode="json")
-        if state.get("clarifying_questions"):
+        if not is_revision and state.get("clarifying_questions"):
             plan_data["clarifying_questions"] = list(
                 dict.fromkeys(
                     plan_data["clarifying_questions"] + state["clarifying_questions"]
                 )
-            )
+            )[:6]
         await _emit(
             progress,
             state,
             "plan_approval",
             "awaiting_plan",
-            "Plan is ready for human review.",
+            "Updated plan is ready for human review."
+            if is_revision
+            else "Plan is ready for human review.",
         )
-        return {"plan": plan_data, "status": "awaiting_plan"}
+        return {
+            "plan": plan_data,
+            "status": "awaiting_plan",
+            "plan_revise": False,
+            "feedback": "",
+        }
 
     async def plan_approval(state: AgentState) -> dict[str, Any]:
         # Waiting event is emitted once at the end of `architect` so resuming
         # this node via Command(resume=...) never emits a duplicate event.
         decision = interrupt({"kind": "plan_approval", "plan": state["plan"]})
+        feedback = (decision.get("feedback") or "").strip()
+        if decision.get("revise"):
+            await _emit(
+                progress,
+                state,
+                "plan_approval",
+                "planning",
+                "Refining architecture plan with your additional requirements.",
+            )
+            return {
+                "plan_approved": False,
+                "plan_revise": True,
+                "feedback": feedback,
+                "status": "planning",
+            }
         if not decision.get("approved", False):
             await _emit(
                 progress,
@@ -210,7 +239,8 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             )
             return {
                 "plan_approved": False,
-                "feedback": decision.get("feedback") or "",
+                "plan_revise": False,
+                "feedback": feedback,
                 "status": "rejected",
             }
         edited_plan = decision.get("edited_plan")
@@ -229,17 +259,21 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         return {
             "plan": plan,
             "plan_approved": True,
-            "feedback": decision.get("feedback") or "",
+            "plan_revise": False,
+            "feedback": feedback,
             "status": "generating",
         }
 
     async def generator(state: AgentState) -> dict[str, Any]:
+        has_previous = bool(state.get("candidate"))
         await _emit(
             progress,
             state,
             "code_generation",
             "generating",
-            "Code-generation agent is preparing project files and live preview.",
+            "Applying your requested changes to project files and live preview."
+            if has_previous and state.get("feedback")
+            else "Code-generation agent is preparing project files and live preview.",
         )
         bundle = await _generate_with_progress(
             model,
@@ -256,14 +290,19 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
                     "contract": state["plan"],
                     "previous_candidate": state.get("candidate", []),
                     "review_feedback": state.get("feedback", ""),
-                    "return_only_changed_files": True,
+                    "return_only_changed_files": has_previous,
                 }
             ),
             CodeBundle,
         )
         candidate = _merge_candidate(state.get("candidate", []), _validate_bundle(bundle))
         validate_candidate_paths([file["path"] for file in candidate])
-        return {"candidate": candidate, "status": "verifying", "feedback": ""}
+        return {
+            "candidate": candidate,
+            "status": "verifying",
+            "feedback": "",
+            "review_revise": False,
+        }
 
     async def tester(state: AgentState) -> dict[str, Any]:
         await _emit(
@@ -414,6 +453,24 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
                 "quality_review": state.get("quality_review", {}),
             }
         )
+        feedback = (decision.get("feedback") or "").strip()
+        if decision.get("request_changes"):
+            await _emit(
+                progress,
+                state,
+                "human_review",
+                "generating",
+                "Applying requested changes and regenerating candidate.",
+            )
+            return {
+                "review_approved": False,
+                "review_revise": True,
+                "feedback": feedback,
+                "repair_count": 0,
+                "quality_review": {},
+                "status": "generating",
+                "export_eligible": False,
+            }
         approved = bool(decision.get("approved", False))
         next_status = "approved" if approved else "rejected"
         await _emit(
@@ -427,7 +484,8 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         )
         return {
             "review_approved": approved,
-            "feedback": decision.get("feedback") or "",
+            "review_revise": False,
+            "feedback": feedback,
             "status": next_status,
             "export_eligible": False,
         }
@@ -457,10 +515,15 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
     builder.add_edge(START, "supervisor")
     builder.add_edge("supervisor", "architect")
     builder.add_edge("architect", "plan_approval")
+    def route_plan_approval(state: AgentState) -> str:
+        if state.get("plan_revise"):
+            return "revise"
+        return "generate" if state.get("plan_approved") else "stop"
+
     builder.add_conditional_edges(
         "plan_approval",
-        lambda state: "generate" if state.get("plan_approved") else "stop",
-        {"generate": "generator", "stop": END},
+        route_plan_approval,
+        {"generate": "generator", "revise": "architect", "stop": END},
     )
     builder.add_edge("generator", "tester")
 
@@ -498,7 +561,11 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         lambda state: "tester" if state.get("status") != "failed" else "stop",
         {"tester": "tester", "stop": END},
     )
-    builder.add_edge("candidate_review", END)
+    builder.add_conditional_edges(
+        "candidate_review",
+        lambda state: "revise" if state.get("review_revise") else "stop",
+        {"revise": "generator", "stop": END},
+    )
     builder.add_edge("stop_failed", END)
     return builder.compile(checkpointer=checkpointer)
 

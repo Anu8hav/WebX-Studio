@@ -395,11 +395,13 @@ app.post("/v1/runs/:runId/plan-approval", verifyApiKey, (req: Request, res: Resp
   }
   const body = (req.body ?? {}) as {
     approved?: boolean;
+    revise?: boolean;
     feedback?: string;
     edited_plan?: ArchitectureContract;
   };
   const decision = {
     approved: Boolean(body.approved),
+    revise: Boolean(body.revise),
     feedback: typeof body.feedback === "string" ? body.feedback.slice(0, 2000) : undefined,
     edited_plan: body.edited_plan,
   };
@@ -429,13 +431,29 @@ app.post("/v1/runs/:runId/review", verifyApiKey, (req: Request, res: Response) =
     res.status(409).json({ detail: "Run is not waiting for candidate review" });
     return;
   }
-  const body = (req.body ?? {}) as { approved?: boolean; feedback?: string };
-  const result = engine.resumeFromCandidateReview(run.state, {
+  const body = (req.body ?? {}) as {
+    approved?: boolean;
+    request_changes?: boolean;
+    feedback?: string;
+  };
+  const decision = {
     approved: Boolean(body.approved),
+    request_changes: Boolean(body.request_changes),
     feedback: typeof body.feedback === "string" ? body.feedback.slice(0, 2000) : undefined,
-  });
-  store.updateRun(runId, result.status, result);
-  res.json({ run_id: runId, status: result.status });
+  };
+
+  try {
+    launchTask(runId, async (signal) => {
+      const result = await engine.resumeFromCandidateReview(run.state, decision, signal);
+      store.updateRun(runId, result.status, result);
+    });
+  } catch (err) {
+    const status = (err as { status?: number }).status ?? 409;
+    res.status(status).json({ detail: err instanceof Error ? err.message : "Could not resume run" });
+    return;
+  }
+
+  res.json({ run_id: runId, status: "resuming" });
 });
 
 app.post("/v1/runs/:runId/cancel", verifyApiKey, (req: Request, res: Response) => {

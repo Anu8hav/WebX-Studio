@@ -119,10 +119,12 @@ class EventRecord(StrictModel):
 
 class PlanApprovalBody(StrictModel):
     approved: bool
+    revise: bool = False
     feedback: str | None = Field(default=None, max_length=2_000)
     edited_plan: ArchitectureContract | None = None
 
 
 class CandidateReviewBody(StrictModel):
     approved: bool
+    request_changes: bool = False
     feedback: str | None = Field(default=None, max_length=2_000)

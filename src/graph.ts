@@ -79,12 +79,14 @@ async function generateWithProgress<T>(
 
 export interface PlanApprovalDecision {
   approved: boolean;
+  revise?: boolean;
   feedback?: string;
   edited_plan?: ArchitectureContract;
 }
 
 export interface CandidateReviewDecision {
   approved: boolean;
+  request_changes?: boolean;
   feedback?: string;
 }
 
@@ -175,9 +177,62 @@ export class OrchestrationEngine {
     signal: AbortSignal
   ): Promise<AgentState> {
     const next: AgentState = structuredClone(state);
+    const feedback = (decision.feedback ?? "").trim();
+
+    if (decision.revise) {
+      next.plan_approved = false;
+      next.plan_revise = true;
+      next.feedback = feedback;
+      next.status = "planning";
+      this.progress(
+        next.run_id,
+        "plan_approval",
+        "planning",
+        "Refining architecture plan with your additional requirements."
+      );
+      this.progress(
+        next.run_id,
+        "architecture",
+        "planning",
+        "Refining architecture contract with your additional requirements."
+      );
+      const revisedRaw = await generateWithProgress<ArchitectureContract>(
+        this.model,
+        this.progress,
+        next,
+        "architecture",
+        "planning",
+        "Architecture agent is still preparing the contract.",
+        "architecture",
+        prompts.ARCHITECT,
+        jsonContext({
+          prompt: next.prompt,
+          supervisor_summary: next.supervisor_summary,
+          clarifying_questions: next.clarifying_questions,
+          previous_plan: next.plan,
+          plan_feedback: feedback,
+          target: next.stack,
+        }),
+        "ArchitectureContract",
+        signal
+      );
+      next.plan = validateArchitectureContract(revisedRaw);
+      next.plan_revise = false;
+      next.feedback = "";
+      next.status = "awaiting_plan";
+      this.progress(
+        next.run_id,
+        "plan_approval",
+        "awaiting_plan",
+        "Updated plan is ready for human review."
+      );
+      return next;
+    }
+
     if (!decision.approved) {
       next.plan_approved = false;
-      next.feedback = decision.feedback ?? "";
+      next.plan_revise = false;
+      next.feedback = feedback;
       next.status = "rejected";
       this.progress(
         next.run_id,
@@ -192,7 +247,8 @@ export class OrchestrationEngine {
       next.plan = validateArchitectureContract(decision.edited_plan);
     }
     next.plan_approved = true;
-    next.feedback = decision.feedback ?? "";
+    next.plan_revise = false;
+    next.feedback = feedback;
     next.status = "generating";
     this.progress(
       next.run_id,
@@ -201,16 +257,26 @@ export class OrchestrationEngine {
       "Plan approved; candidate generation started."
     );
 
+    return this.runGenerationAndVerification(next, signal);
+  }
+
+  private async runGenerationAndVerification(
+    next: AgentState,
+    signal: AbortSignal
+  ): Promise<AgentState> {
     if (!next.plan) {
       throw new Error("Missing architecture plan before code generation");
     }
 
+    const hasPrevious = (next.candidate?.length ?? 0) > 0;
     // 3. Code Generation
     this.progress(
       next.run_id,
       "code_generation",
       "generating",
-      "Code-generation agent is preparing project files and live preview."
+      hasPrevious && next.feedback
+        ? "Applying your requested changes to project files and live preview."
+        : "Code-generation agent is preparing project files and live preview."
     );
     const bundle = await generateWithProgress<CodeBundle>(
       this.model,
@@ -225,8 +291,8 @@ export class OrchestrationEngine {
         prompt: next.prompt,
         contract: next.plan,
         previous_candidate: next.candidate ?? [],
-        review_feedback: next.feedback,
-        return_only_changed_files: true,
+        review_feedback: next.feedback ?? "",
+        return_only_changed_files: hasPrevious,
       }),
       "CodeBundle",
       signal
@@ -237,6 +303,7 @@ export class OrchestrationEngine {
     );
     validateCandidatePaths(next.candidate.map((f) => f.path));
     next.feedback = "";
+    next.review_revise = false;
     next.status = "verifying";
 
     // Bounded Testing <-> Debugging <-> Quality Loop
@@ -401,14 +468,33 @@ export class OrchestrationEngine {
     state.status = "verifying";
   }
 
-  resumeFromCandidateReview(
+  async resumeFromCandidateReview(
     state: AgentState,
-    decision: CandidateReviewDecision
-  ): AgentState {
+    decision: CandidateReviewDecision,
+    signal: AbortSignal
+  ): Promise<AgentState> {
     const next: AgentState = structuredClone(state);
+    const feedback = (decision.feedback ?? "").trim();
+    if (decision.request_changes) {
+      next.review_approved = false;
+      next.review_revise = true;
+      next.feedback = feedback;
+      next.repair_count = 0;
+      next.quality_review = {};
+      next.status = "generating";
+      next.export_eligible = false;
+      this.progress(
+        next.run_id,
+        "human_review",
+        "generating",
+        "Applying requested changes and regenerating candidate."
+      );
+      return this.runGenerationAndVerification(next, signal);
+    }
     const approved = Boolean(decision.approved);
     next.review_approved = approved;
-    next.feedback = decision.feedback ?? "";
+    next.review_revise = false;
+    next.feedback = feedback;
     next.status = approved ? "approved" : "rejected";
     next.export_eligible = false;
     this.progress(

@@ -196,13 +196,20 @@ class LocalPreviewModel:
             )
         if schema is ArchitectureContract:
             prompt = context
+            plan_feedback = ""
             try:
                 parsed: dict[str, Any] = json.loads(context)
                 if isinstance(parsed.get("prompt"), str):
                     prompt = parsed["prompt"]
+                if isinstance(parsed.get("plan_feedback"), str):
+                    plan_feedback = parsed["plan_feedback"].strip()
             except json.JSONDecodeError:
                 pass
-            return schema.model_validate(build_architecture_contract(prompt))
+            contract = build_architecture_contract(prompt)
+            if plan_feedback:
+                contract["summary"] = f"{contract['summary']} Updated with reviewer notes: {plan_feedback[:180]}"
+                contract["assumptions"].append(f"Reviewer requirement incorporated: {plan_feedback[:240]}")
+            return schema.model_validate(contract)
         if schema is CodeBundle:
             prompt = ""
             contract = None

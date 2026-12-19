@@ -352,13 +352,19 @@ export class LocalPreviewModel implements StructuredModel {
 
     if (schemaKind === "ArchitectureContract") {
       let prompt = context;
+      let planFeedback = "";
       try {
-        const parsed = JSON.parse(context) as { prompt?: string };
+        const parsed = JSON.parse(context) as { prompt?: string; plan_feedback?: string };
         if (parsed.prompt) prompt = parsed.prompt;
+        if (typeof parsed.plan_feedback === "string") planFeedback = parsed.plan_feedback.trim();
       } catch {
         // use raw context
       }
       const contract: ArchitectureContract = buildArchitectureContract(prompt);
+      if (planFeedback) {
+        contract.summary = `${contract.summary} Updated with reviewer notes: ${planFeedback.slice(0, 180)}`;
+        contract.assumptions.push(`Reviewer requirement incorporated: ${planFeedback.slice(0, 240)}`);
+      }
       return contract as T;
     }
 
