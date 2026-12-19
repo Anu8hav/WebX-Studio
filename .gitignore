@@ -32,3 +32,6 @@ __pycache__/
 contecxt/
 contecxt.zip
 design-refernces.zip
+
+# macOS metadata
+.DS_Store

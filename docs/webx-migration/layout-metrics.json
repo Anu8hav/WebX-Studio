@@ -1,0 +1,154 @@
+[
+  {
+    "file": "01-welcome-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "02-projects-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "03-projects-empty-search-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "04-new-project-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "05-new-project-filled-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "06-workspace-newly-created-project-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "07-workspace-terminal-output-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "08-workspace-terminal-problems-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "09-preview-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "10-preview-mobile-toggle-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1357,
+    "bodyScrollHeight": 1357
+  },
+  {
+    "file": "11-sidebar-collapsed-preview-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1357,
+    "bodyScrollHeight": 1357
+  },
+  {
+    "file": "12-workspace-sidebar-collapsed-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "13-workspace-existing-project-desktop-1920x1080.png",
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "documentScrollWidth": 1920,
+    "documentScrollHeight": 1080,
+    "bodyScrollHeight": 1080
+  },
+  {
+    "file": "14-welcome-mobile-390x844.png",
+    "innerWidth": 390,
+    "innerHeight": 844,
+    "documentScrollWidth": 390,
+    "documentScrollHeight": 1259,
+    "bodyScrollHeight": 1259
+  },
+  {
+    "file": "15-projects-mobile-390x844.png",
+    "innerWidth": 390,
+    "innerHeight": 844,
+    "documentScrollWidth": 390,
+    "documentScrollHeight": 1892,
+    "bodyScrollHeight": 1892
+  },
+  {
+    "file": "16-new-project-mobile-390x844.png",
+    "innerWidth": 390,
+    "innerHeight": 844,
+    "documentScrollWidth": 390,
+    "documentScrollHeight": 844,
+    "bodyScrollHeight": 844
+  },
+  {
+    "file": "17-workspace-mobile-390x844.png",
+    "innerWidth": 390,
+    "innerHeight": 844,
+    "documentScrollWidth": 390,
+    "documentScrollHeight": 1762,
+    "bodyScrollHeight": 1762
+  },
+  {
+    "file": "18-preview-mobile-390x844.png",
+    "innerWidth": 390,
+    "innerHeight": 844,
+    "documentScrollWidth": 390,
+    "documentScrollHeight": 2162,
+    "bodyScrollHeight": 2162
+  },
+  {
+    "file": "19-preview-mobile-toggle-mobile-390x844.png",
+    "innerWidth": 390,
+    "innerHeight": 844,
+    "documentScrollWidth": 390,
+    "documentScrollHeight": 2162,
+    "bodyScrollHeight": 2162
+  }
+]
