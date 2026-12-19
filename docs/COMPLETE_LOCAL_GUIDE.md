@@ -190,7 +190,7 @@ Open `http://localhost:5173`. Vite proxies `/api/*` requests directly to your Fa
 | Variable | Default | Description |
 | --- | --- | --- |
 | `APP_ENV` | `development` | Set to `production` when deploying (requires `API_KEY`). |
-| `APP_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` inside Docker/Azure). |
+| `APP_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` inside Docker). |
 | `APP_PORT` | `8000` | Port for the Python FastAPI server. |
 | `API_KEY` | *(empty)* | Optional shared key required in `X-API-Key` header. |
 | `OLLAMA_BASE_URL` | *(empty)* | Set to `http://127.0.0.1:11434` for live `qwen2.5-coder:7b`. |

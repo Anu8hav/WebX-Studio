@@ -1,0 +1,77 @@
+# Tier 2 Isolated Preview Runner Template
+# Copy this file into an EXTRACTED generated app folder (next to frontend/ and backend/)
+# to run the real Vue 3 + FastAPI + PostgreSQL app in an isolated disposable Docker stack.
+#
+# Run:    docker compose -f docker-compose.preview.yml up --build
+# Stop:   docker compose -f docker-compose.preview.yml down -v
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${PREVIEW_DB_USER:-preview}
+      POSTGRES_PASSWORD: ${PREVIEW_DB_PASSWORD:-change-me-local-only}
+      POSTGRES_DB: ${PREVIEW_DB_NAME:-previewdb}
+    networks:
+      - preview_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PREVIEW_DB_USER:-preview} -d ${PREVIEW_DB_NAME:-previewdb}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    cpus: 0.5
+
+  backend:
+    image: python:3.11-slim
+    working_dir: /workspace/backend
+    volumes:
+      - ./backend:/workspace/backend:ro
+    environment:
+      DATABASE_URL: postgresql+psycopg://${PREVIEW_DB_USER:-preview}:${PREVIEW_DB_PASSWORD:-change-me-local-only}@db:5432/${PREVIEW_DB_NAME:-previewdb}
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: >
+      sh -c "pip install --no-cache-dir -r requirements.txt &&
+             python seed.py &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - preview_internal
+      # Needed only for initial pip install in local dev; remove when using a pre-warmed wheel cache image
+      - preview_edge
+    mem_limit: 512m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    image: node:22-slim
+    working_dir: /workspace/frontend
+    volumes:
+      - ./frontend:/workspace/frontend
+    ports:
+      - "127.0.0.1:5173:5173"
+    environment:
+      VITE_API_PROXY: http://backend:8000
+    command: >
+      sh -c "npm install --no-audit --no-fund &&
+             npm run dev -- --host 0.0.0.0 --port 5173"
+    depends_on:
+      - backend
+    networks:
+      - preview_internal
+      - preview_edge
+    mem_limit: 768m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  # Database and backend stay strictly isolated from the host/public internet
+  preview_internal:
+    internal: true
+  # Only the frontend dev server binds to 127.0.0.1:5173 for browser preview
+  preview_edge:
+    driver: bridge

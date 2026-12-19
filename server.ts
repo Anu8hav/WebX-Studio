@@ -215,11 +215,11 @@ app.get("/v1/benchmark/tasks", verifyApiKey, (_req: Request, res: Response) => {
 });
 
 const DOC_FILES: Record<string, { title: string; file: string }> = {
+  "end-to-end-playbook": { title: "End-to-End Playbook (Start Here)", file: "END_TO_END_PLAYBOOK.md" },
   "complete-local-guide": { title: "Complete Local Setup & Files", file: "COMPLETE_LOCAL_GUIDE.md" },
   "workflow-walkthrough": { title: "Step-by-Step Workflow", file: "WORKFLOW_WALKTHROUGH.md" },
   "local-ollama": { title: "Local Ollama Setup", file: "LOCAL_OLLAMA_SETUP.md" },
-  "live-preview": { title: "Live Preview Architecture", file: "LIVE_PREVIEW_ARCHITECTURE.md" },
-  "azure-deployment": { title: "Azure Cloud Deployment", file: "AZURE_DEPLOYMENT.md" },
+  "live-preview": { title: "Live Preview & Docker Guide", file: "LIVE_PREVIEW_ARCHITECTURE.md" },
 };
 
 app.get("/v1/docs", verifyApiKey, (_req: Request, res: Response) => {

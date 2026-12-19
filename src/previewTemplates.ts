@@ -156,8 +156,8 @@ function buildDomainSpec(prompt: string): DomainSpec {
       noteField: { key: "notes", label: "Receipt note", placeholder: "Monthly team subscription, invoice #481." },
       metricLabel: "Total spend",
       seed: [
-        { id: 1, title: "Azure Container Apps", amount: 142.8, category: "Software", notes: "Production orchestrator cluster hosting.", date: "2026-12-18" },
-        { id: 2, title: "PostgreSQL Flexible Server", amount: 88.0, category: "Software", notes: "Automated daily backups enabled.", date: "2026-12-16" },
+        { id: 1, title: "Local Server Hosting", amount: 142.8, category: "Software", notes: "Development workstation backup.", date: "2026-12-18" },
+        { id: 2, title: "PostgreSQL Storage Volume", amount: 88.0, category: "Software", notes: "Local automated daily backups enabled.", date: "2026-12-16" },
         { id: 3, title: "Client Kickoff Train Tickets", amount: 64.5, category: "Travel", notes: "Round-trip regional rail fare.", date: "2026-12-14" },
         { id: 4, title: "Team Working Lunch", amount: 93.25, category: "Meals", notes: "Sprint review meeting downtown.", date: "2026-12-12" },
         { id: 5, title: "Office Ergonomic Lighting", amount: 215.0, category: "Operations", notes: "Two studio desk lamps.", date: "2026-12-10" },
@@ -266,7 +266,7 @@ function buildDomainSpec(prompt: string): DomainSpec {
         { id: 2, title: "Connect FastAPI routes to PostgreSQL pool", estimate: 4, status: "In Progress", notes: "Use parameterized SQLAlchemy sessions." },
         { id: 3, title: "Write pytest cases for invalid payloads", estimate: 2, status: "Open", notes: "Ensure 422 responses do not insert rows." },
         { id: 4, title: "Document local Ollama tuning steps", estimate: 1.5, status: "Open", notes: "Cover OLLAMA_NUM_CTX and timeout guidance." },
-        { id: 5, title: "Configure Azure Container Apps health probe", estimate: 2, status: "Completed", notes: "Point readiness probe at GET /healthz." },
+        { id: 5, title: "Verify Docker Compose health probe", estimate: 2, status: "Completed", notes: "Point readiness probe at GET /healthz." },
       ],
     };
   }
@@ -349,7 +349,7 @@ export function buildArchitectureContract(prompt: string): ArchitectureContract 
       { method: "POST", path: spec.resourcePath, purpose: `Validate and insert a new ${spec.entitySingular.toLowerCase()} row in PostgreSQL` },
       { method: "PUT", path: `${spec.resourcePath}/{item_id}`, purpose: `Update an existing ${spec.entitySingular.toLowerCase()} record` },
       { method: "DELETE", path: `${spec.resourcePath}/{item_id}`, purpose: `Remove a ${spec.entitySingular.toLowerCase()} record by ID` },
-      { method: "GET", path: "/healthz", purpose: "Service readiness probe for local and Azure deployments" },
+      { method: "GET", path: "/healthz", purpose: "Service readiness probe for local and Docker runs" },
     ],
     acceptance_checks: [
       `Create a valid ${spec.entitySingular.toLowerCase()} and confirm it appears immediately in the list.`,
@@ -360,7 +360,7 @@ export function buildArchitectureContract(prompt: string): ArchitectureContract 
     ],
     assumptions: [
       "Target stack is fixed to Vue.js 3 (Vite), FastAPI, and PostgreSQL.",
-      "Single-user workspace mode; authentication can be layered via Azure Entra ID or OAuth later.",
+      "Single-user local workspace mode; authentication can be layered later if needed.",
       "Self-contained frontend/preview.html mirrors the Vue UI for zero-build sandboxed preview.",
     ],
     clarifying_questions: [],
@@ -1124,7 +1124,7 @@ export default defineConfig({
     host: "0.0.0.0",
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:8000",
+      "/api": process.env.VITE_API_PROXY || "http://127.0.0.1:8000",
     },
   },
 });
@@ -1301,7 +1301,7 @@ onMounted(fetchItems);
   const backendSchemas = `from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 AllowedFilter = Literal[${spec.filterField.options.map((o) => `"${o}"`).join(", ")}]
 
@@ -1322,15 +1322,18 @@ class ${entityName}Update(${entityName}Base):
 
 
 class ${entityName}Out(${entityName}Base):
+    model_config = ConfigDict(from_attributes=True)
     id: int
 `;
 
   const backendMain = `from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import Column, Float, Integer, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -1359,6 +1362,12 @@ class ${entityName}Row(Base):
     ${noteCol} = Column(String(500), nullable=False, default="")
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
 def get_db():
     db = SessionLocal()
     try:
@@ -1367,7 +1376,13 @@ def get_db():
         db.close()
 
 
-app = FastAPI(title="${displayTitle} API", version="0.1.0")
+app = FastAPI(title="${displayTitle} API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/healthz")

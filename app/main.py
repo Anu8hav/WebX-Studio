@@ -46,11 +46,11 @@ _DOCS_DIR = _ROOT_DIR / "docs"
 _BENCHMARK_PATH = _ROOT_DIR / "benchmark" / "tasks.json"
 
 _DOC_REGISTRY = [
+    ("end-to-end-playbook", "End-to-End Playbook (Start Here)", "END_TO_END_PLAYBOOK.md"),
     ("complete-local-guide", "Complete Local Setup & Files", "COMPLETE_LOCAL_GUIDE.md"),
     ("workflow-walkthrough", "Step-by-Step Workflow", "WORKFLOW_WALKTHROUGH.md"),
     ("local-ollama", "Local Ollama (qwen2.5-coder:7b)", "LOCAL_OLLAMA_SETUP.md"),
-    ("live-preview", "Live Preview Architecture", "LIVE_PREVIEW_ARCHITECTURE.md"),
-    ("azure-deployment", "Azure Cloud Deployment", "AZURE_DEPLOYMENT.md"),
+    ("live-preview", "Live Preview & Docker Guide", "LIVE_PREVIEW_ARCHITECTURE.md"),
 ]
 
 

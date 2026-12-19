@@ -1,6 +1,6 @@
 # Site Studio Orchestrator
 
-An enterprise-structured six-agent web application orchestrator locked to the **Vue.js 3 (Vite) + FastAPI + PostgreSQL** stack — built primarily in **Python (`.py`)** with **FastAPI + LangGraph + SQLite checkpoints** for your local system and **Ollama (`qwen2.5-coder:7b`)**, with instant sandboxed **live preview**, ZIP export, and **Microsoft Azure** deployment guides.
+An enterprise-structured six-agent web application orchestrator locked to the **Vue.js 3 (Vite) + FastAPI + PostgreSQL** stack — built primarily in **Python (`.py`)** with **FastAPI + LangGraph + SQLite checkpoints** for your local system and **Ollama (`qwen2.5-coder:7b`)**, with instant sandboxed **live preview** and ZIP export.
 
 ## Start Here (Local Python — Recommended)
 
@@ -37,11 +37,11 @@ python -m unittest discover -s tests -v
 > **Note about AI Studio Cloud Preview**: Because AI Studio's hosted preview container runs Node.js 22 only, a small TypeScript mirror (`server.ts` + `src/`) stays alongside the Python app so the workspace renders live inside AI Studio. When you download the ZIP to run locally, **use the Python `.py` files (`python run_local.py`)** — no Node.js is needed for the orchestrator.
 
 ## Documentation (Read Inside the App's Docs Tab or Here)
-- [`docs/COMPLETE_LOCAL_GUIDE.md`](docs/COMPLETE_LOCAL_GUIDE.md) — **Start here.** Every prerequisite, install command (Windows/macOS/Linux), `.py` file explanation, `.env` table, running generated apps, and troubleshooting.
-- [`docs/WORKFLOW_WALKTHROUGH.md`](docs/WORKFLOW_WALKTHROUGH.md) — Complete stage-by-stage workflow from prompt to Gate 1, code generation, verification, repair loop, live preview, Gate 2, ZIP export, and Azure production.
+- [`docs/END_TO_END_PLAYBOOK.md`](docs/END_TO_END_PLAYBOOK.md) — **Master checklist (Start here).** Every command from `git clone` through local run, Docker, live preview, and testing.
+- [`docs/COMPLETE_LOCAL_GUIDE.md`](docs/COMPLETE_LOCAL_GUIDE.md) — Detailed install guide, `.env` reference table, every `.py` file explained, and troubleshooting.
+- [`docs/WORKFLOW_WALKTHROUGH.md`](docs/WORKFLOW_WALKTHROUGH.md) — Stage-by-stage walkthrough of the six-agent pipeline and human approval gates.
 - [`docs/LOCAL_OLLAMA_SETUP.md`](docs/LOCAL_OLLAMA_SETUP.md) — Pull, tune, and verify local **`qwen2.5-coder:7b`**.
-- [`docs/LIVE_PREVIEW_ARCHITECTURE.md`](docs/LIVE_PREVIEW_ARCHITECTURE.md) — Two-tier live preview system and iframe security boundary.
-- [`docs/AZURE_DEPLOYMENT.md`](docs/AZURE_DEPLOYMENT.md) — Production Azure Container Apps, ACR, Key Vault, PostgreSQL Flexible Server, and GPU Ollama guide.
+- [`docs/LIVE_PREVIEW_ARCHITECTURE.md`](docs/LIVE_PREVIEW_ARCHITECTURE.md) — Complete Docker Compose + Tier 1 & Tier 2 live preview guide.
 
 ## Python Project Layout
 ```text
@@ -63,5 +63,5 @@ tests/
   test_orchestration.py    # Unit & end-to-end API tests
 public/                    # Workspace UI (Live Preview, Code, Plan, Agents, Benchmark, Docs)
 benchmark/tasks.json       # Five fixed evaluation tasks
-docs/                      # Complete local, workflow, Ollama, preview, and Azure guides
+docs/                      # Complete local, workflow, Ollama, and preview guides
 ```

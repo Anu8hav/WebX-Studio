@@ -24,7 +24,7 @@ function crc32(buffer: Buffer): number {
 
 /**
  * Pure TypeScript PKZIP builder using Node built-in zlib.deflateRawSync.
- * Zero external dependencies, safe for ephemeral containers and Azure.
+ * Zero external dependencies, safe for local and containerized runs.
  */
 export function buildZipArchive(entries: ZipEntry[]): Buffer {
   const localParts: Buffer[] = [];

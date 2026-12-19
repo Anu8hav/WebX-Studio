@@ -1,33 +1,35 @@
-# Multi-stage production Dockerfile for Site Studio Orchestrator
-FROM node:22-slim AS builder
+# Production Dockerfile for Site Studio Orchestrator (Python / FastAPI / LangGraph)
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    APP_ENV=production \
+    APP_HOST=0.0.0.0 \
+    APP_PORT=8000 \
+    SITE_STUDIO_STATE_DIR=/data/state
+
 WORKDIR /app
 
-COPY package.json package-lock.json* ./
-RUN npm ci || npm install
+# Create non-root user and persistent state directory
+RUN groupadd --system studio && useradd --system --gid studio studio \
+    && mkdir -p /data/state \
+    && chown -R studio:studio /data /app
 
-COPY tsconfig.json server.ts ./
-COPY src ./src
-RUN npm run build
+COPY requirements.txt ./
+RUN pip install --upgrade pip && pip install -r requirements.txt
 
-FROM node:22-slim AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-ENV APP_HOST=0.0.0.0
-ENV APP_PORT=3000
-ENV PORT=3000
-
-COPY package.json package-lock.json* ./
-RUN npm ci --omit=dev || npm install --omit=dev
-
-COPY --from=builder /app/dist ./dist
+COPY app ./app
 COPY public ./public
 COPY docs ./docs
 COPY benchmark ./benchmark
+COPY run_local.py ./
 
-USER node
-EXPOSE 3000
+USER studio
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+EXPOSE 8000
 
-CMD ["node", "dist/server.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).read()"
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

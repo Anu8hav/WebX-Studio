@@ -101,8 +101,8 @@ def _build_spec(prompt: str) -> dict[str, Any]:
             "note_key": "notes",
             "note_label": "Receipt note",
             "seed": [
-                {"id": 1, "title": "Azure Container Apps", "amount": 142.8, "category": "Software", "notes": "Production orchestrator cluster."},
-                {"id": 2, "title": "PostgreSQL Flexible Server", "amount": 88.0, "category": "Software", "notes": "Automated daily backups."},
+                {"id": 1, "title": "Local Server Hosting", "amount": 142.8, "category": "Software", "notes": "Development workstation backup."},
+                {"id": 2, "title": "PostgreSQL Storage Volume", "amount": 88.0, "category": "Software", "notes": "Local automated daily backups."},
                 {"id": 3, "title": "Client Rail Tickets", "amount": 64.5, "category": "Travel", "notes": "Round-trip regional fare."},
                 {"id": 4, "title": "Team Working Lunch", "amount": 93.25, "category": "Meals", "notes": "Sprint review meeting."},
             ],
@@ -281,6 +281,11 @@ def _generate_preview_html(spec: dict[str, Any]) -> str:
     h1 {{ margin:0 0 6px; font-size:32px; letter-spacing:-.025em; }}
     .sub {{ margin:0 0 24px; color:var(--muted); }}
     .toolbar {{ display:flex; gap:12px; justify-content:space-between; flex-wrap:wrap; margin-bottom:20px; }}
+    .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:22px; }}
+    .kpi {{ background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:14px 16px; }}
+    .kpi-label {{ font-size:12px; color:var(--muted); }}
+    .kpi-val {{ font-size:24px; font-weight:700; margin-top:4px; }}
+    .empty {{ grid-column:1/-1; background:var(--surface); border:1px dashed var(--border); border-radius:10px; padding:32px; text-align:center; color:var(--muted); }}
     .filters {{ display:flex; gap:6px; flex-wrap:wrap; }}
     .filters button.active {{ background:var(--accent); color:#fff; border-color:var(--accent); }}
     input[type=search] {{ padding:8px 12px; border:1px solid var(--border); border-radius:8px; min-width:220px; }}
@@ -301,6 +306,7 @@ def _generate_preview_html(spec: dict[str, Any]) -> str:
   <main>
     <h1>{safe_title}</h1>
     <p class="sub">{safe_subtitle}</p>
+    <section class="kpis" id="kpis"></section>
     <div class="toolbar"><div class="filters" id="filters"></div><input type="search" id="search" placeholder="Search..."></div>
     <section class="grid" id="grid"></section>
   </main>
@@ -321,15 +327,33 @@ def _generate_preview_html(spec: dict[str, Any]) -> str:
   <script>
     const S = {spec_json};
     let items = S.seed.map(x => ({{...x}})), nextId = items.length + 1, filter = "All", q = "", editId = null;
-    const grid = document.getElementById("grid"), filters = document.getElementById("filters"), bg = document.getElementById("modal-bg");
+    const grid = document.getElementById("grid"), filters = document.getElementById("filters"), kpis = document.getElementById("kpis"), bg = document.getElementById("modal-bg");
+    function kpi(label, val) {{
+      const d = document.createElement("div"); d.className = "kpi";
+      const l = document.createElement("div"); l.className = "kpi-label"; l.textContent = label;
+      const v = document.createElement("div"); v.className = "kpi-val"; v.textContent = String(val);
+      d.append(l, v); return d;
+    }}
     function render() {{
       filters.replaceChildren();
       ["All", ...S.filter_options].forEach(opt => {{
         const b = document.createElement("button"); b.className = "btn-ghost" + (filter===opt?" active":""); b.textContent = opt;
         b.onclick = () => {{ filter = opt; render(); }}; filters.appendChild(b);
       }});
-      const rows = items.filter(it => (filter==="All" || it[S.filter_key]===filter) && (!q || String(it[S.primary_key]).toLowerCase().includes(q)));
+      const rows = items.filter(it => (filter==="All" || it[S.filter_key]===filter) && (!q || String(it[S.primary_key]).toLowerCase().includes(q) || String(it[S.note_key]||"").toLowerCase().includes(q)));
+      const totalMetric = rows.reduce((sum, it) => sum + (Number(it[S.secondary_key]) || 0), 0);
+      const isCurrency = S.kind === "catalog" || S.kind === "expense";
+      kpis.replaceChildren(
+        kpi("Total " + S.entity_plural.toLowerCase(), items.length),
+        kpi("Showing", rows.length),
+        kpi(S.secondary_label, (isCurrency ? "$" : "") + totalMetric.toFixed(isCurrency ? 2 : 0))
+      );
       grid.replaceChildren();
+      if (rows.length === 0) {{
+        const e = document.createElement("div"); e.className = "empty";
+        e.textContent = items.length === 0 ? "No records yet. Click Add to create one." : "No matching records for the current filter or search.";
+        grid.appendChild(e); return;
+      }}
       rows.forEach(it => {{
         const c = document.createElement("article"); c.className = "card";
         const top = document.createElement("div");
@@ -338,7 +362,7 @@ def _generate_preview_html(spec: dict[str, Any]) -> str:
         const p = document.createElement("p"); p.className="meta"; p.style.margin="0"; p.textContent = it[S.note_key] || "";
         top.append(m, h, p);
         const f = document.createElement("div"); f.className="foot";
-        const v = document.createElement("strong"); v.textContent = (S.kind==="catalog"||S.kind==="expense"?"$":"") + it[S.secondary_key];
+        const v = document.createElement("strong"); v.textContent = (isCurrency?"$":"") + it[S.secondary_key];
         const a = document.createElement("div");
         const eb = document.createElement("button"); eb.className="btn-ghost"; eb.textContent="Edit"; eb.onclick=()=>open(it); eb.style.marginRight="6px";
         const db = document.createElement("button"); db.className="btn-danger"; db.textContent="Delete"; db.onclick=()=>{{ items=items.filter(x=>x.id!==it.id); render(); }};
@@ -408,12 +432,12 @@ def build_candidate_bundle(prompt: str, contract: dict[str, Any] | None = None) 
         {
             "path": "frontend/index.html",
             "operation": "upsert",
-            "content": f'<!doctype html><html><head><meta charset="utf-8"><title>{html.escape(title)}</title></head><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>\n',
+            "content": f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title></head><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>\n',
         },
         {
             "path": "frontend/vite.config.js",
             "operation": "upsert",
-            "content": 'import { defineConfig } from "vite";\nimport vue from "@vitejs/plugin-vue";\n\nexport default defineConfig({ plugins: [vue()], server: { host: "0.0.0.0", port: 5173, proxy: { "/api": "http://127.0.0.1:8000" } } });\n',
+            "content": 'import { defineConfig } from "vite";\nimport vue from "@vitejs/plugin-vue";\n\nexport default defineConfig({ plugins: [vue()], server: { host: "0.0.0.0", port: 5173, proxy: { "/api": process.env.VITE_API_PROXY || "http://127.0.0.1:8000" } } });\n',
         },
         {
             "path": "frontend/src/main.js",
@@ -424,28 +448,168 @@ def build_candidate_bundle(prompt: str, contract: dict[str, Any] | None = None) 
             "path": "frontend/src/App.vue",
             "operation": "upsert",
             "content": f"""<script setup>
-import {{ onMounted, reactive, ref }} from "vue";
+import {{ computed, onMounted, reactive, ref }} from "vue";
+
+const filterOptions = {json.dumps(spec["filter_options"])};
 const items = ref([]);
-const form = reactive({{ {p_col}: "", {s_col}: 0, {f_col}: {json.dumps(spec["filter_options"][0])}, {n_col}: "" }});
-async function load() {{ const r = await fetch("/api{spec['resource_path']}"); if (r.ok) items.value = await r.json(); }}
-async function save() {{
-  await fetch("/api{spec['resource_path']}", {{ method: "POST", headers: {{ "Content-Type": "application/json" }}, body: JSON.stringify({{ ...form }}) }});
-  form.{p_col} = ""; form.{s_col} = 0; form.{n_col} = ""; await load();
+const activeFilter = ref("All");
+const searchQuery = ref("");
+const loading = ref(false);
+const errorMsg = ref("");
+const editingId = ref(null);
+const form = reactive({{ {p_col}: "", {s_col}: 0, {f_col}: filterOptions[0], {n_col}: "" }});
+
+const filteredItems = computed(() => {{
+  const q = searchQuery.value.trim().toLowerCase();
+  return items.value.filter((item) => {{
+    const matchFilter = activeFilter.value === "All" || item.{f_col} === activeFilter.value;
+    const matchSearch = !q || String(item.{p_col}).toLowerCase().includes(q) || String(item.{n_col} || "").toLowerCase().includes(q);
+    return matchFilter && matchSearch;
+  }});
+}});
+
+function resetForm() {{
+  editingId.value = null;
+  form.{p_col} = "";
+  form.{s_col} = 0;
+  form.{f_col} = filterOptions[0];
+  form.{n_col} = "";
+  errorMsg.value = "";
 }}
+
+function startEdit(item) {{
+  editingId.value = item.id;
+  form.{p_col} = item.{p_col};
+  form.{s_col} = item.{s_col};
+  form.{f_col} = item.{f_col};
+  form.{n_col} = item.{n_col} || "";
+  errorMsg.value = "";
+}}
+
+async function load() {{
+  loading.value = true;
+  errorMsg.value = "";
+  try {{
+    const res = await fetch("/api{spec['resource_path']}");
+    if (!res.ok) throw new Error(`Load failed (HTTP ${{res.status}})`);
+    items.value = await res.json();
+  }} catch (err) {{
+    errorMsg.value = err instanceof Error ? err.message : "Failed to load records.";
+  }} finally {{
+    loading.value = false;
+  }}
+}}
+
+async function save() {{
+  if (form.{p_col}.trim().length < 2 || Number(form.{s_col}) < 0) {{
+    errorMsg.value = "Enter a valid title (2+ chars) and non-negative number.";
+    return;
+  }}
+  errorMsg.value = "";
+  const url = editingId.value ? `/api{spec['resource_path']}/${{editingId.value}}` : "/api{spec['resource_path']}";
+  const method = editingId.value ? "PUT" : "POST";
+  const res = await fetch(url, {{
+    method,
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify({{ ...form, {p_col}: form.{p_col}.trim(), {n_col}: form.{n_col}.trim() }}),
+  }});
+  if (!res.ok) {{
+    errorMsg.value = `Save failed (HTTP ${{res.status}}).`;
+    return;
+  }}
+  resetForm();
+  await load();
+}}
+
+async function remove(id) {{
+  const res = await fetch(`/api{spec['resource_path']}/${{id}}`, {{ method: "DELETE" }});
+  if (!res.ok && res.status !== 204) {{
+    errorMsg.value = `Delete failed (HTTP ${{res.status}}).`;
+    return;
+  }}
+  await load();
+}}
+
 onMounted(load);
 </script>
+
 <template>
-  <main style="max-width:960px;margin:0 auto;padding:32px;font-family:system-ui,sans-serif">
-    <h1>{html.escape(title)}</h1>
-    <p>{html.escape(summary)}</p>
-    <form @submit.prevent="save" style="display:flex;gap:8px;flex-wrap:wrap;margin:20px 0">
+  <div class="shell">
+    <header class="header">
+      <h1>{html.escape(title)}</h1>
+      <p>{html.escape(summary)}</p>
+    </header>
+
+    <form class="form-card" @submit.prevent="save">
       <input v-model="form.{p_col}" required placeholder="{spec['primary_label']}" />
-      <input v-model.number="form.{s_col}" type="number" step="any" min="0" required />
-      <button type="submit">Add {spec['entity_singular']}</button>
+      <input v-model.number="form.{s_col}" type="number" step="any" min="0" required placeholder="{spec['secondary_label']}" />
+      <select v-model="form.{f_col}">
+        <option v-for="opt in filterOptions" :key="opt" :value="opt">{{{{ opt }}}}</option>
+      </select>
+      <input v-model="form.{n_col}" placeholder="{spec['note_label']}" />
+      <div class="form-actions">
+        <button type="submit" class="btn">{{{{ editingId ? "Update" : "Add" }}}} {spec['entity_singular']}</button>
+        <button v-if="editingId" type="button" class="btn-ghost" @click="resetForm">Cancel</button>
+      </div>
+      <p v-if="errorMsg" class="error">{{{{ errorMsg }}}}</p>
     </form>
-    <ul><li v-for="item in items" :key="item.id">{{{{ item.{p_col} }}}} — {{{{ item.{s_col} }}}} ({{{{ item.{f_col} }}}})</li></ul>
-  </main>
+
+    <div class="toolbar">
+      <div class="filters">
+        <button
+          v-for="opt in ['All', ...filterOptions]"
+          :key="opt"
+          type="button"
+          :class="['btn-ghost', {{ active: activeFilter === opt }}]"
+          @click="activeFilter = opt"
+        >
+          {{{{ opt }}}}
+        </button>
+      </div>
+      <input v-model="searchQuery" type="search" placeholder="Search..." />
+    </div>
+
+    <p v-if="loading" class="muted">Loading records...</p>
+    <p v-else-if="filteredItems.length === 0" class="muted">No records match the current view.</p>
+
+    <section v-else class="grid">
+      <article v-for="item in filteredItems" :key="item.id" class="card">
+        <div class="meta">{{{{ item.{f_col} }}}}</div>
+        <h3>{{{{ item.{p_col} }}}}</h3>
+        <p class="muted">{{{{ item.{n_col} }}}}</p>
+        <div class="foot">
+          <strong>{{{{ item.{s_col} }}}}</strong>
+          <div class="card-actions">
+            <button type="button" class="btn-ghost" @click="startEdit(item)">Edit</button>
+            <button type="button" class="btn-danger" @click="remove(item.id)">Delete</button>
+          </div>
+        </div>
+      </article>
+    </section>
+  </div>
 </template>
+
+<style scoped>
+.shell {{ --accent: {spec['accent']}; max-width: 1080px; margin: 0 auto; padding: 32px 24px 60px; font-family: ui-sans-serif, system-ui, sans-serif; color: #141821; }}
+.header h1 {{ margin: 0 0 6px; font-size: 30px; }}
+.header p {{ margin: 0 0 22px; color: #5b6472; }}
+.form-card {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; padding: 16px; background: #fff; border: 1px solid #d9dee7; border-radius: 10px; margin-bottom: 18px; }}
+input, select {{ padding: 9px 11px; border: 1px solid #d9dee7; border-radius: 7px; font: inherit; }}
+.form-actions {{ display: flex; gap: 8px; align-items: center; }}
+.toolbar {{ display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }}
+.filters {{ display: flex; gap: 6px; flex-wrap: wrap; }}
+.btn {{ background: var(--accent); color: #fff; border: 0; padding: 9px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; }}
+.btn-ghost {{ background: #fff; color: #141821; border: 1px solid #d9dee7; padding: 7px 12px; border-radius: 7px; cursor: pointer; }}
+.btn-ghost.active {{ background: var(--accent); color: #fff; border-color: var(--accent); }}
+.btn-danger {{ background: none; color: #b42318; border: 0; font-weight: 600; cursor: pointer; }}
+.grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }}
+.card {{ background: #fff; border: 1px solid #d9dee7; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }}
+.card h3 {{ margin: 0; font-size: 16px; }}
+.meta, .muted {{ color: #5b6472; font-size: 13px; margin: 0; }}
+.foot {{ display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 10px; border-top: 1px solid #d9dee7; }}
+.card-actions {{ display: flex; gap: 8px; }}
+.error {{ grid-column: 1 / -1; color: #b42318; font-size: 13px; margin: 0; }}
+</style>
 """,
         },
         {
@@ -464,19 +628,28 @@ onMounted(load);
             "content": f"""from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 AllowedFilter = Literal[{allowed_opts}]
 
 
-class {entity}Create(BaseModel):
+class {entity}Base(BaseModel):
     {p_col}: str = Field(min_length=2, max_length=140)
     {s_col}: float = Field(ge=0)
     {f_col}: AllowedFilter
     {n_col}: str = Field(default="", max_length=500)
 
 
-class {entity}Out({entity}Create):
+class {entity}Create({entity}Base):
+    pass
+
+
+class {entity}Update({entity}Base):
+    pass
+
+
+class {entity}Out({entity}Base):
+    model_config = ConfigDict(from_attributes=True)
     id: int
 """,
         },
@@ -486,11 +659,15 @@ class {entity}Out({entity}Create):
             "content": f"""from __future__ import annotations
 
 import os
-from fastapi import Depends, FastAPI, HTTPException
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import Column, Float, Integer, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.schemas import {entity}Create, {entity}Out
+from app.schemas import {entity}Create, {entity}Out, {entity}Update
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5432/{table}")
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
@@ -510,6 +687,12 @@ class {entity}Row(Base):
     {n_col} = Column(String(500), nullable=False, default="")
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
 def get_db():
     db = SessionLocal()
     try:
@@ -518,7 +701,13 @@ def get_db():
         db.close()
 
 
-app = FastAPI(title="{title} API", version="0.1.0")
+app = FastAPI(title="{title} API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/healthz")
@@ -527,14 +716,35 @@ def healthz() -> dict[str, str]:
 
 
 @app.get("/api{spec['resource_path']}", response_model=list[{entity}Out])
-def list_items(db: Session = Depends(get_db)):
-    return list(db.scalars(select({entity}Row).order_by({entity}Row.id.desc())).all())
+def list_items(
+    {f_col}: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    stmt = select({entity}Row).order_by({entity}Row.id.desc())
+    if {f_col} and {f_col} != "All":
+        stmt = stmt.where({entity}Row.{f_col} == {f_col})
+    if q:
+        stmt = stmt.where({entity}Row.{p_col}.ilike(f"%{{q.strip()}}%"))
+    return list(db.scalars(stmt).all())
 
 
 @app.post("/api{spec['resource_path']}", response_model={entity}Out, status_code=201)
 def create_item(payload: {entity}Create, db: Session = Depends(get_db)):
     row = {entity}Row(**payload.model_dump())
     db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@app.put("/api{spec['resource_path']}/{{item_id}}", response_model={entity}Out)
+def update_item(item_id: int, payload: {entity}Update, db: Session = Depends(get_db)):
+    row = db.get({entity}Row, item_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="{entity} not found")
+    for key, value in payload.model_dump().items():
+        setattr(row, key, value)
     db.commit()
     db.refresh(row)
     return row

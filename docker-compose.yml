@@ -1,27 +1,51 @@
+# Local full-stack Docker Compose for Site Studio Orchestrator (Python) + Ollama (qwen2.5-coder:7b)
 services:
-  orchestrator:
-    build: .
-    ports:
-      - "3000:3000"
-    environment:
-      APP_ENV: development
-      APP_HOST: 0.0.0.0
-      APP_PORT: 3000
-      OLLAMA_BASE_URL: http://ollama:11434
-      OLLAMA_MODEL: qwen2.5-coder:7b
-      OLLAMA_THINK: "false"
-      OLLAMA_NUM_CTX: 16384
-      MODEL_TIMEOUT_SECONDS: 180
-      MAX_REPAIRS: 1
-    depends_on:
-      - ollama
-
   ollama:
     image: ollama/ollama:latest
+    container_name: site-studio-ollama
     ports:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    restart: unless-stopped
+    # Uncomment the block below ONLY if you have an NVIDIA GPU + NVIDIA Container Toolkit installed:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: site-studio-orchestrator
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: development
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      API_KEY: ${API_KEY:-}
+      # Inside Docker Compose, always use the service name "ollama" (NOT localhost or 127.0.0.1)
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
+      OLLAMA_THINK: ${OLLAMA_THINK:-false}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-16384}
+      MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-180}
+      SITE_STUDIO_STATE_DIR: /data/state
+      MAX_REPAIRS: ${MAX_REPAIRS:-1}
+      MAX_RUNS_PER_PROCESS: ${MAX_RUNS_PER_PROCESS:-4}
+      MAX_RUN_DURATION_SECONDS: ${MAX_RUN_DURATION_SECONDS:-900}
+    volumes:
+      - studio_state:/data/state
+      - ./tests:/app/tests:ro
+    depends_on:
+      - ollama
+    restart: unless-stopped
 
 volumes:
   ollama_data:
+  studio_state:

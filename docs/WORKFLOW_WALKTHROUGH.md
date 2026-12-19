@@ -1,6 +1,6 @@
 # Step-by-Step Workflow Walkthrough
 
-This document traces the exact lifecycle of every run inside **Site Studio Orchestrator** — from entering a prompt to inspecting the live preview, downloading the ZIP, running it locally, and upgrading to Azure Cloud.
+This document traces the exact lifecycle of every run inside **Site Studio Orchestrator** — from entering a prompt to inspecting the live preview, downloading the ZIP, and running it locally.
 
 ---
 
@@ -139,9 +139,8 @@ This document traces the exact lifecycle of every run inside **Site Studio Orche
 
 ---
 
-## Moving Forward to Production & Azure Cloud
+## Next Steps Locally
 
 1. **Test Locally First**: Run `python run_local.py` with `OLLAMA_BASE_URL=http://127.0.0.1:11434` and test all 5 tasks in the **Benchmark** tab.
-2. **Add an Isolated Build Runner (Tier 2)**: Connect an ephemeral Docker worker (or Azure Container Apps Job) that pulls the ZIP, runs `npm run build`, `pytest`, and Playwright against a temporary PostgreSQL database with no outbound network access.
-3. **Swap SQLite for PostgreSQL**: Replace `app/store.py` SQLite queries with PostgreSQL (`psycopg`) and move LangGraph checkpoints to Postgres when scaling beyond a single machine.
-4. **Deploy to Azure**: Follow [`AZURE_DEPLOYMENT.md`](AZURE_DEPLOYMENT.md) to deploy via Docker to Azure Container Apps, Azure Container Registry, Key Vault, and PostgreSQL Flexible Server.
+2. **Run the Isolated Full-Stack Preview (Tier 2)**: Use `docker-compose.preview.yml` to run the downloaded ZIP with Vue 3, FastAPI, and PostgreSQL 16 locally in containers and confirm database persistence across restarts.
+3. **Iterate on Prompts or Templates**: Tune prompts in `app/prompts.py` or adjust starter templates in `app/preview_templates.py` to match your exact output style.
