@@ -1,11 +1,5 @@
-import { SiteHeader } from "@/components/layout/site-header";
-import { HomeScreen } from "@/components/project/home-screen";
+import WebxApp from "@/components/webx/WebxApp";
 
-export default function Home() {
-  return (
-    <>
-      <SiteHeader />
-      <HomeScreen />
-    </>
-  );
+export default function HomePage() {
+  return <WebxApp />;
 }

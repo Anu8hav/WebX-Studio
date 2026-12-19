@@ -1,10 +1,7 @@
-import { Suspense } from "react";
-import { WorkspaceScreen } from "@/components/workspace/workspace-screen";
+import WebxApp from "@/components/webx/WebxApp";
 
+// WebX migration: the route contract is preserved while the legacy WorkspaceScreen is
+// temporarily disconnected. The WebX flow is state-driven and does not use this URL yet.
 export default function WorkspacePage() {
-  return (
-    <Suspense fallback={<main className="p-8 text-sm text-secondary">Loading workspace…</main>}>
-      <WorkspaceScreen />
-    </Suspense>
-  );
+  return <WebxApp />;
 }

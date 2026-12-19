@@ -1,0 +1,9 @@
+/* WebX migration: keep global styles minimal so original WebX CSS controls the UI.
+   Tailwind preflight/utilities are intentionally not imported here to preserve fidelity.
+   Legacy Site Studio token/component styles are preserved in globals.legacy.css (not imported). */
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}

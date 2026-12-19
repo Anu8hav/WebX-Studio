@@ -1,0 +1,126 @@
+{
+  "passed": 15,
+  "failed": 0,
+  "consoleErrors": [],
+  "consoleWarnings": [],
+  "checks": [
+    {
+      "name": "desktop: metadata and WebX brand render",
+      "pass": true,
+      "detail": "Shape the site you have in mind."
+    },
+    {
+      "name": "desktop: IBM Plex local fonts load and map to WebX tokens",
+      "pass": true,
+      "detail": {
+        "fonts": [
+          "ibmPlexSans:400",
+          "ibmPlexSans:500",
+          "ibmPlexSans:600",
+          "ibmPlexMono:400",
+          "__nextjs-Geist:400 600"
+        ],
+        "fontVar": "\"ibmPlexSans\", \"ibmPlexSans Fallback\", \"IBM Plex Sans\", ui-sans-serif, system-ui, -apple-system, sans-serif",
+        "monoVar": "\"ibmPlexMono\", \"ibmPlexMono Fallback\", \"IBM Plex Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      }
+    },
+    {
+      "name": "desktop: projects list and empty search",
+      "pass": true,
+      "detail": "No projects match “zzzz-no-match”."
+    },
+    {
+      "name": "desktop: project validation toast",
+      "pass": true,
+      "detail": "native required fields block empty submit"
+    },
+    {
+      "name": "desktop: create project opens workspace with brief and Monaco",
+      "pass": true,
+      "detail": {
+        "brief": "A neighborhood coffee shop site with a menu, hours, and a simple contact page.",
+        "breadcrumb": "Projects\nHarbor Coffee\napp\npage.tsx"
+      }
+    },
+    {
+      "name": "desktop: Monaco uses local IBM Plex Mono",
+      "pass": true,
+      "detail": "ibmPlexMono, \"ibmPlexMono Fallback\", \"IBM Plex Mono\", ui-monospace, SFMono-Regular, Menlo, monospace, Menlo, Monaco, \"Courier New\", monospace"
+    },
+    {
+      "name": "desktop: file selection updates active file",
+      "pass": true,
+      "detail": "page.tsx"
+    },
+    {
+      "name": "desktop: terminal tabs switch honest placeholder content",
+      "pass": true,
+      "detail": "Terminal commands are not connected in this preview."
+    },
+    {
+      "name": "desktop: assistant empty message shows toast",
+      "pass": true,
+      "detail": "Describe what you want to build first."
+    },
+    {
+      "name": "desktop: preview and code toggle work",
+      "pass": true,
+      "detail": "preview -> mobile -> desktop -> code"
+    },
+    {
+      "name": "desktop: sidebar collapse and expand",
+      "pass": true,
+      "detail": "collapsed and expanded"
+    },
+    {
+      "name": "desktop: seeded project opens from Projects",
+      "pass": true,
+      "detail": "Projects\nAcme Marketing Site\napp\npage.tsx"
+    },
+    {
+      "name": "desktop: preserved legacy routes serve WebX flow",
+      "pass": true,
+      "detail": [
+        "/projects",
+        "/projects/demo/plan",
+        "/projects/demo/workspace"
+      ]
+    },
+    {
+      "name": "mobile: no horizontal overflow across core views",
+      "pass": true,
+      "detail": [
+        {
+          "label": "welcome",
+          "innerWidth": 390,
+          "scrollWidth": 390
+        },
+        {
+          "label": "projects",
+          "innerWidth": 390,
+          "scrollWidth": 390
+        },
+        {
+          "label": "new-project",
+          "innerWidth": 390,
+          "scrollWidth": 390
+        },
+        {
+          "label": "workspace",
+          "innerWidth": 390,
+          "scrollWidth": 390
+        },
+        {
+          "label": "preview",
+          "innerWidth": 390,
+          "scrollWidth": 390
+        }
+      ]
+    },
+    {
+      "name": "mobile: preview mobile toggle applies selected class",
+      "pass": true,
+      "detail": "selected"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+/* Map Next.js local font variables onto the WebX design tokens.
+   Imported after webx-tokens.css so the original token names keep their
+   WebX values while resolving to the locally bundled IBM Plex files. */
+
+:root {
+  --font: var(--font-ibm-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mono: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}

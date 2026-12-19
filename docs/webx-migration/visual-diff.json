@@ -1,0 +1,306 @@
+{
+  "01-welcome-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.29,
+    "tolerantPct": 99.74,
+    "meanAbsChannelDiff": 0.19,
+    "rmsChannelDiff": 4.14,
+    "diffBBoxTol12": [
+      19,
+      29,
+      1745,
+      1072
+    ]
+  },
+  "02-projects-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.99,
+    "tolerantPct": 99.46,
+    "meanAbsChannelDiff": 0.29,
+    "rmsChannelDiff": 4.79,
+    "diffBBoxTol12": [
+      19,
+      29,
+      1751,
+      1072
+    ]
+  },
+  "03-projects-empty-search-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 98.87,
+    "tolerantPct": 99.81,
+    "meanAbsChannelDiff": 0.15,
+    "rmsChannelDiff": 4.02,
+    "diffBBoxTol12": [
+      19,
+      29,
+      1751,
+      1072
+    ]
+  },
+  "04-new-project-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 98.55,
+    "tolerantPct": 99.82,
+    "meanAbsChannelDiff": 0.14,
+    "rmsChannelDiff": 3.91,
+    "diffBBoxTol12": [
+      19,
+      29,
+      1007,
+      1072
+    ]
+  },
+  "05-new-project-filled-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 98.52,
+    "tolerantPct": 99.63,
+    "meanAbsChannelDiff": 0.31,
+    "rmsChannelDiff": 5.99,
+    "diffBBoxTol12": [
+      19,
+      29,
+      1011,
+      1072
+    ]
+  },
+  "06-workspace-newly-created-project-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.45,
+    "tolerantPct": 99.35,
+    "meanAbsChannelDiff": 0.34,
+    "rmsChannelDiff": 5.4,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1906,
+      1066
+    ]
+  },
+  "07-workspace-terminal-output-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.42,
+    "tolerantPct": 99.33,
+    "meanAbsChannelDiff": 0.35,
+    "rmsChannelDiff": 5.45,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1906,
+      1072
+    ]
+  },
+  "08-workspace-terminal-problems-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.44,
+    "tolerantPct": 99.33,
+    "meanAbsChannelDiff": 0.35,
+    "rmsChannelDiff": 5.46,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1906,
+      1072
+    ]
+  },
+  "09-preview-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 96.18,
+    "tolerantPct": 99.54,
+    "meanAbsChannelDiff": 0.27,
+    "rmsChannelDiff": 4.55,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1898,
+      1072
+    ]
+  },
+  "10-preview-mobile-toggle-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.32,
+    "tolerantPct": 99.71,
+    "meanAbsChannelDiff": 0.2,
+    "rmsChannelDiff": 4.22,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1898,
+      1079
+    ]
+  },
+  "11-sidebar-collapsed-preview-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.37,
+    "tolerantPct": 99.72,
+    "meanAbsChannelDiff": 0.19,
+    "rmsChannelDiff": 4.2,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1898,
+      1079
+    ]
+  },
+  "12-workspace-sidebar-collapsed-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.5,
+    "tolerantPct": 99.35,
+    "meanAbsChannelDiff": 0.34,
+    "rmsChannelDiff": 5.43,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1906,
+      1072
+    ]
+  },
+  "13-workspace-existing-project-desktop-1920x1080.png": {
+    "size": [
+      1920,
+      1080
+    ],
+    "exactPct": 97.63,
+    "tolerantPct": 99.7,
+    "meanAbsChannelDiff": 0.16,
+    "rmsChannelDiff": 3.9,
+    "diffBBoxTol12": [
+      19,
+      10,
+      1906,
+      1072
+    ]
+  },
+  "14-welcome-mobile-390x844.png": {
+    "size": [
+      1170,
+      2532
+    ],
+    "exactPct": 95.64,
+    "tolerantPct": 99.5,
+    "meanAbsChannelDiff": 0.67,
+    "rmsChannelDiff": 9.92,
+    "diffBBoxTol12": [
+      57,
+      89,
+      899,
+      2509
+    ]
+  },
+  "15-projects-mobile-390x844.png": {
+    "size": [
+      1170,
+      2532
+    ],
+    "exactPct": 96.81,
+    "tolerantPct": 99.49,
+    "meanAbsChannelDiff": 0.66,
+    "rmsChannelDiff": 9.92,
+    "diffBBoxTol12": [
+      57,
+      89,
+      1109,
+      2530
+    ]
+  },
+  "16-new-project-mobile-390x844.png": {
+    "size": [
+      1170,
+      2532
+    ],
+    "exactPct": 96.36,
+    "tolerantPct": 99.44,
+    "meanAbsChannelDiff": 0.66,
+    "rmsChannelDiff": 9.71,
+    "diffBBoxTol12": [
+      57,
+      89,
+      1102,
+      2509
+    ]
+  },
+  "17-workspace-mobile-390x844.png": {
+    "size": [
+      1170,
+      2532
+    ],
+    "exactPct": 93.48,
+    "tolerantPct": 99.27,
+    "meanAbsChannelDiff": 0.97,
+    "rmsChannelDiff": 11.99,
+    "diffBBoxTol12": [
+      57,
+      46,
+      1169,
+      2509
+    ]
+  },
+  "18-preview-mobile-390x844.png": {
+    "size": [
+      1170,
+      2532
+    ],
+    "exactPct": 96.02,
+    "tolerantPct": 99.5,
+    "meanAbsChannelDiff": 0.67,
+    "rmsChannelDiff": 9.91,
+    "diffBBoxTol12": [
+      57,
+      46,
+      1129,
+      2509
+    ]
+  },
+  "19-preview-mobile-toggle-mobile-390x844.png": {
+    "size": [
+      1170,
+      2532
+    ],
+    "exactPct": 96.01,
+    "tolerantPct": 99.5,
+    "meanAbsChannelDiff": 0.67,
+    "rmsChannelDiff": 9.91,
+    "diffBBoxTol12": [
+      57,
+      46,
+      1129,
+      2509
+    ]
+  }
+}
