@@ -1,0 +1,821 @@
+{
+  "target": "http://127.0.0.1:3100",
+  "source": "http://localhost:5174",
+  "checks": [
+    {
+      "name": "desktop-light: initial system theme, layout, reduced motion",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: keyboard skip link and visible focus",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: header navigation and auth disclosure",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: toggle and reload persistence",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: project creation, Monaco editing, terminal and preview",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: initial system theme, layout, reduced motion",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: keyboard skip link and visible focus",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: header navigation and auth disclosure",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: toggle and reload persistence",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: project creation, Monaco editing, terminal and preview",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: initial system theme, layout, reduced motion",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: keyboard skip link and visible focus",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: header navigation and auth disclosure",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: toggle and reload persistence",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: project creation, Monaco editing, terminal and preview",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: initial system theme, layout, reduced motion",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: keyboard skip link and visible focus",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: header navigation and auth disclosure",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: toggle and reload persistence",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: project creation, Monaco editing, terminal and preview",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: initial system theme, layout, reduced motion",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: keyboard skip link and visible focus",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: header navigation and auth disclosure",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: toggle and reload persistence",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: project creation, Monaco editing, terminal and preview",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: initial system theme, layout, reduced motion",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: keyboard skip link and visible focus",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: header navigation and auth disclosure",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: toggle and reload persistence",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: project creation, Monaco editing, terminal and preview",
+      "passed": true
+    },
+    {
+      "name": "all four baseline routes return 200 and enhanced shell",
+      "passed": true
+    },
+    {
+      "name": "saved-dark: correct theme before hydration with JS bundles withheld",
+      "passed": true
+    },
+    {
+      "name": "invalid-saved: correct theme before hydration with JS bundles withheld",
+      "passed": true
+    },
+    {
+      "name": "storage-blocked: correct theme before hydration with JS bundles withheld",
+      "passed": true
+    },
+    {
+      "name": "blocked storage: interactive toggle remains usable",
+      "passed": true
+    },
+    {
+      "name": "no console warnings, console errors, page or hydration errors",
+      "passed": true
+    }
+  ],
+  "errors": [],
+  "layouts": [
+    {
+      "name": "desktop-light",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "vite-desktop-light",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "next-desktop-light",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "desktop-light-workspace",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": null,
+      "theme": "light"
+    },
+    {
+      "name": "desktop-light-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 751,
+        "y": 411,
+        "width": 481.640625,
+        "height": 127.1875,
+        "font": "inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "desktop-dark",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "vite-desktop-dark",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "next-desktop-dark",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "desktop-dark-workspace",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": null,
+      "theme": "dark"
+    },
+    {
+      "name": "desktop-dark-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 751,
+        "y": 411,
+        "width": 481.640625,
+        "height": 127.1875,
+        "font": "inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "mobile-light",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "vite-mobile-light",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "next-mobile-light",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "mobile-light-workspace",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": null,
+      "theme": "light"
+    },
+    {
+      "name": "mobile-light-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 65,
+        "y": 980.984375,
+        "width": 248,
+        "height": 114.46875,
+        "font": "inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "mobile-dark",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "vite-mobile-dark",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "next-mobile-dark",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "mobile-dark-workspace",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": null,
+      "theme": "dark"
+    },
+    {
+      "name": "mobile-dark-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 65,
+        "y": 980.984375,
+        "width": 248,
+        "height": 114.46875,
+        "font": "inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "tablet-light",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "vite-tablet-light",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "next-tablet-light",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "tablet-light-workspace",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": null,
+      "theme": "light"
+    },
+    {
+      "name": "tablet-light-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 129,
+        "y": 841,
+        "width": 520,
+        "height": 38.15625,
+        "font": "inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "light"
+    },
+    {
+      "name": "tablet-dark",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "vite-tablet-dark",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "next-tablet-dark",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    },
+    {
+      "name": "tablet-dark-workspace",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": null,
+      "theme": "dark"
+    },
+    {
+      "name": "tablet-dark-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "header": {
+        "x": 0,
+        "y": 0,
+        "width": 820,
+        "height": 68,
+        "font": "\"JetBrains Mono\", jetbrainsMono, \"jetbrainsMono Fallback\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, monospace"
+      },
+      "title": {
+        "x": 129,
+        "y": 841,
+        "width": 520,
+        "height": 38.15625,
+        "font": "inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "theme": "dark"
+    }
+  ],
+  "comparisons": [
+    {
+      "name": "desktop-light",
+      "sourceTitle": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "nextTitle": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      }
+    },
+    {
+      "name": "desktop-dark",
+      "sourceTitle": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "nextTitle": {
+        "x": 346,
+        "y": 278.65625,
+        "width": 676,
+        "height": 180.3125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      }
+    },
+    {
+      "name": "mobile-light",
+      "sourceTitle": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "nextTitle": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      }
+    },
+    {
+      "name": "mobile-dark",
+      "sourceTitle": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "nextTitle": {
+        "x": 94,
+        "y": 216,
+        "width": 254,
+        "height": 68.78125,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      }
+    },
+    {
+      "name": "tablet-light",
+      "sourceTitle": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "nextTitle": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      }
+    },
+    {
+      "name": "tablet-dark",
+      "sourceTitle": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "\"Space Grotesk\", Inter, ui-sans-serif, system-ui, sans-serif"
+      },
+      "nextTitle": {
+        "x": 118,
+        "y": 224,
+        "width": 656,
+        "height": 45.796875,
+        "font": "spaceGrotesk, \"spaceGrotesk Fallback\", \"Space Grotesk\", inter, \"inter Fallback\", Inter, ui-sans-serif, system-ui, sans-serif"
+      }
+    }
+  ]
+}

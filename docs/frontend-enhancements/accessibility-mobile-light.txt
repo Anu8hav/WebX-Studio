@@ -1,0 +1,52 @@
+- banner:
+  - link "Skip to main content":
+    - /url: "#main-content"
+  - link "Site-Studio homepage":
+    - /url: "#home"
+  - button "Switch to dark mode"
+  - button "Open navigation"
+- complementary:
+  - navigation "Workspace navigation":
+    - button "Projects"
+    - button "New project"
+  - button "Settings"
+- main:
+  - button "Projects"
+  - button "Harbor Coffee"
+  - text: app
+  - strong: page.tsx
+  - text: Draft
+  - button "Preview"
+  - button "Publish" [disabled]
+  - complementary:
+    - text: Files harbor-coffee app (marketing) layout.tsx
+    - button "page.tsx"
+    - text: globals.css components lib public next.config.ts package.json tsconfig.json README.md main saved
+  - text: page.tsx
+  - code:
+    - textbox "Editor content"
+  - button "Terminal"
+  - button "Output"
+  - button "Problems 0"
+  - text: Terminal commands are not connected in this preview. Ln 15, Col 13 TypeScript UTF-8
+  - complementary:
+    - text: Assistant Not connected
+    - paragraph: A neighborhood coffee shop with menus and opening hours.
+    - paragraph: AI is not connected in this preview. Your brief is saved for this session, and you can keep editing the code.
+    - region "Build steps":
+      - text: A typical build 1
+      - strong: Plan
+      - text: Map the pages and content 2
+      - strong: Design
+      - text: Set type, spacing, and color 3
+      - strong: Build
+      - text: Write the page and components 4
+      - strong: Review
+      - text: Check details and edge cases
+    - textbox "Message WebX Studio":
+      - /placeholder: Describe a change
+    - text: AI not connected
+    - button "Send message"
+- alert
+- alert
+- alert

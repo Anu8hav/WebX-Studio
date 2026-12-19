@@ -1,61 +1,62 @@
 # Site Studio frontend status
 
-Updated 2026-12-19 after the WebX migration. Scope: frontend UI only. No backend, commits, pushes, or merges. Full migration details are in `docs/WEBX_MIGRATION_REPORT.md`.
+Updated 2026-12-20. Branch: `feat/frontend-enhancements`; central baseline `1c1d34b`. Frontend-only, uncommitted work awaiting human review.
 
-## What is implemented
+## Implemented
 
-- Active UI: the WebX Studio prototype ported into Next.js as `frontend/src/components/webx/WebxApp.tsx` (client component), rendered at `/`, `/projects`, and both legacy dynamic routes.
-- WebX visual baseline: original `index.css`/`App.css` preserved in `src/components/webx/`; Tailwind preflight disabled in active `globals.css`; local IBM Plex Sans/Mono mapped onto WebX tokens.
-- WebX behavior preserved: Welcome, Projects with search/empty state, New project form, state-driven workspace with file tree + Monaco + terminal tabs + assistant panel, Preview with desktop/mobile device toggle, collapsible sidebar, and toasts.
-- Simulated services remain honest: AI not connected, publishing disabled, terminal/output/problems placeholders, in-memory projects/edits, static sample preview.
-- Official product name remains Site Studio in metadata; WebX Studio is preserved as the original Sheen-authored brand inside the UI.
-- Next.js route files, API contracts, typed client, utilities, theme infrastructure, reusable shadcn components, and legacy screen modules are retained. The legacy screens are disconnected from active routes during the migration window.
+- Incremental migration of WebX enhancement commit `c3614084c3e2dc3486be6504952e571725dd29b0` into the existing Next.js 16.5.3 App Router application.
+- Redesigned responsive homepage, reusable sticky SiteHeader, WebX SVG branding, typed hash navigation, resource/settings views, light/dark tokens and local Inter / Space Grotesk / JetBrains Mono fonts.
+- Saved/system theme is applied in the head before paint; hydration-safe theme subscription, persistent toggles, blocked-storage handling and browser theme-color updates.
+- Accessible native project-card buttons, skip link, visible focus, mobile navigation with Escape/focus restoration, reduced-motion behavior and 12 source contrast tests against actual migrated tokens.
+- Preserved local project creation/search, file panel, dynamically loaded client-only Monaco editing, terminal tabs, sidebar controls and static preview/device toggles.
+- Fixed inherited mobile topbar overlap: Preview is now reachable by an ordinary click at 390×844.
+- No application dependency, backend, database, AI orchestration, sandbox or API-contract changes. Font license terms/copyright notices included; original design attribution preserved.
 
-## Verification evidence
+## Current verification
 
-Commands run in `frontend/` after the final code edits:
+See [FRONTEND_ENHANCEMENTS_REPORT.md](FRONTEND_ENHANCEMENTS_REPORT.md) for source mapping, architecture, skills, security findings, commands and limitations.
 
-- `npm run lint` — passed, no errors/warnings.
-- `npx tsc --noEmit` — passed, exit 0.
-- `npm run build` — passed. Next.js 16.5.3 / Turbopack; 7 routes generated; plan/workspace use partial prerender.
-- Dev runtime: `npm run dev -- --hostname 127.0.0.1 --port 3000`; HTTP 200 on `/`.
-- Production smoke: `next start -- --hostname 127.0.0.1 --port 3100`; HTTP 200 on `/` and `/projects/demo/plan`; brand rendered as `WebX Studio`; IBM Plex fonts loaded; Monaco mounted; zero console errors.
+| Check | Result |
+|---|---|
+| `npm ci` | Passed; existing peer warnings and audit findings noted below. |
+| `npm run lint` | Passed, no errors/warnings. |
+| `npx tsc --noEmit` | Passed. |
+| `npm run build` | Passed, Next.js 16.5.3/Turbopack. |
+| Header contrast tests | 12 passed, 0 failed. |
+| Production Chrome browser checks | 36 passed, 0 failed. |
+| Console warnings/errors and uncaught/hydration errors | 0 in the tested scenarios. |
+| Horizontal document overflow | None in 30 recorded source/target measurements. |
 
-Browser verification used Chrome via Playwright 1.66.1 at 1920×1080 (DPR 1) and 390×844 (DPR 3). `document.fonts.ready` was awaited before capture, and `.monaco-editor` was awaited on workspace states.
+Browser coverage: 1920×1080 desktop, 390×844 mobile, 820×1180 tablet; light/dark themes; initial/system/saved themes, persistence, blocked storage, pre-hydration surface, keyboard skip/focus, all header links, mobile menu, disconnected auth notice, local project creation/search/reopening, Monaco keyboard edits and retention, terminal tabs, sidebar collapse, preview/code/device controls and all four baseline URLs.
 
-- 19/19 manifest states captured to `docs/webx-migration/screenshots/` at the exact reference dimensions.
-- Pixel comparison (`docs/webx-migration/visual-diff.json`): average 97.04% exact and 99.54% tolerant; minimum 93.48% exact / 99.27% tolerant. Tolerant means max per-channel delta ≤ 12/255.
-- Functional checks (`docs/webx-migration/functional-checks.json`): 15 passed, 0 failed. Covered branding/metadata, local fonts, project search/empty state, validation, project creation, Monaco font, file selection, terminal tabs, assistant toast, preview/code and device toggles, sidebar collapse/expand, seeded project open, legacy route availability, mobile horizontal overflow, and mobile device toggle.
-- Console/page errors: `[]` in `docs/webx-migration/browser-errors.json`; console warnings during functional checks: 0.
-- No horizontal overflow was observed at any captured state (`document.documentElement.scrollWidth === window.innerWidth`).
+Evidence: `docs/frontend-enhancements/browser-results.json`, six accessibility snapshots, repeatable `browser-check.mjs`, and 26 new screenshots in `docs/frontend-enhancements/screenshots/`. Updated Vite source captures are included beside Next.js captures. Title geometry matches across six home comparisons; no visual-similarity percentage is claimed.
 
-## Deviations and limitations
+## Routes and integration boundaries
 
-- Residual pixel differences are concentrated in font/Monaco antialiasing. The lowest exact match is state 17 (workspace at 390×844, 93.48% exact / 99.27% tolerant); DOM, layout, font, and Monaco assertions pass.
-- Reference and migrated captures both show states 18 and 19 nearly identical (99.82% exact difference between them): at 390px the mock site is narrower than the original 420px mobile cap, so the device toggle changes button state but not visible frame width.
-- Vertical document overflow remains in several states (`docs/webx-migration/layout-metrics.json`), inherited from the verbatim WebX CSS and its scrollable page/preview containers. Reference captures were viewport-only. No horizontal overflow was found.
-- The handoff’s cramped mobile workspace topbar remains; the reference and migrated Preview captures at 390px used a DOM click.
-- AI, publishing, terminal/runtime, persistence, and live preview are simulated; no backend functionality was fabricated.
-- WebX’s shared `prompt` state between the new-project description and chat composers was preserved intentionally as original behavior/tech debt.
-- Screenshots were compared quantitatively; the model did not visually interpret the PNGs. Human design sign-off is still recommended.
-- Legacy plan/workspace screens are disconnected from their URLs for now; contracts, client, and screen modules remain for later reconnection.
+All existing route files and API integration code are unchanged:
 
-## Pending backend contracts
+- `/`
+- `/projects`
+- `/projects/[projectId]/plan`
+- `/projects/[projectId]/workspace`
 
-- `GET /projects` → `ProjectSummary[]` (already Zod-validated in `frontend/src/lib/api/contracts.ts`).
-- `POST /projects` with `prompt`, `mode`, `idempotencyKey` → `{ id }`.
-- `POST /projects/{id}/plan/approve` → `{ revisionId }`; current path is provisional until the OpenAPI is agreed.
-- Contracts still needed for chat changes, save with expected revision, build/export, revision history, generated files/diagnostics, and account/auth.
-- Set `frontend/.env.local` from `.env.example` when the service is available.
+All four still render the state-driven WebX flow, as they did at the central baseline. Route parameters do not select an API-backed project; legacy plan/workspace screen modules remain retained but disconnected. A successful route smoke test is not proof of plan approval or backend integration.
 
-## Next steps
+Preserved client/contracts: `frontend/src/lib/api/client.ts` and `contracts.ts`, including `GET /projects`, `POST /projects` with idempotency key, and provisional `POST /projects/{id}/plan/approve`. Set `NEXT_PUBLIC_PLATFORM_API_BASE_URL` only when a real service is available; deliberate UI reconnection is still required.
 
-1. Decide whether to reconnect the retained API-backed plan/workspace screens or fold WebX state views into URL routing.
-2. Address the shared `prompt` state and cramped mobile topbar in a separate behavior-reviewed refinement.
-3. Prune or document inactive Tailwind/theme dependencies and `globals.legacy.css` after design sign-off.
-4. Add an automated browser test script so the 19-state comparison and 15 functional checks are repeatable.
-5. Obtain human visual review of the captured screenshots; pixel metrics are evidence, not design approval.
+## Remaining limitations
 
-## Repository state
+- Projects/edits are in memory; refresh loses them. Preview is a static sample and does not execute editor content.
+- AI, authentication, publishing, terminal execution, persistence and real runtime remain disconnected. No fake authenticated state or backend success was introduced.
+- Local project names are still prototype identity; shared prompt state remains inherited debt. Real API IDs/contracts are preserved separately.
+- `npm audit`: two existing package findings (high DOMPurify, moderate Monaco through DOMPurify). Review before release; no forced downgrade applied.
+- Browser coverage is Chrome-only, not a complete assistive-technology or Lighthouse/axe audit. Source contrast tests cover header pairs only.
+- `next-dev-loop` could not pass preflight because `agent-browser` is unavailable; no global tool was installed. Production browser checks used installed Playwright instead.
+- Future strict CSP must authorize the fixed inline theme bootstrap. Live OS-theme changes and cross-tab preference synchronization are not implemented.
+- Human design/accessibility sign-off and backend-connected testing remain pending.
 
-All migration edits and artifacts are uncommitted on `feat/frontend-refinement`. `/Users/sheen/webx-source` was not modified.
+## Historical evidence and Git
+
+`docs/WEBX_MIGRATION_REPORT.md` and `docs/webx-migration/` are unchanged historical evidence for the earlier migration. Their old branch/status and pixel metrics do not describe this enhancement pass.
+
+All current enhancement work remains unstaged and uncommitted on `feat/frontend-enhancements`. No branch switch, cherry-pick, merge, commit, push or PR creation was performed.
