@@ -837,11 +837,11 @@
       const h = await apiJson("/healthz");
       const isLive = h.model_mode === "ollama";
       modelModeLabel.textContent = isLive
-        ? "Ollama live"
-        : "Template preview (OLLAMA_BASE_URL unset)";
+        ? "Ollama live · " + (h.model_name || "qwen2.5-coder:7b")
+        : "Template preview (not live AI)";
       modelModeLabel.title = isLive
         ? "Connected to local Ollama model: " + (h.model_name || "")
-        : "Using built-in deterministic templates, NOT live AI generation. Set OLLAMA_BASE_URL in .env to run qwen2.5-coder:7b.";
+        : "Using built-in deterministic templates, NOT live AI generation. Set OLLAMA_BASE_URL=http://127.0.0.1:11434 in .env and disable USE_TEMPLATE_PREVIEW to run qwen2.5-coder:7b.";
       if (h.api_key_required) keyConfig.hidden = false;
     } catch {
       modelModeLabel.textContent = "Offline";

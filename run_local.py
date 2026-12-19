@@ -2,10 +2,34 @@
 
 from __future__ import annotations
 
+import json
 import sys
+import urllib.error
+import urllib.request
+
 import uvicorn
 
 from app.settings import Settings
+
+
+def _probe_ollama(base_url: str, model_name: str) -> str:
+    url = f"{base_url.rstrip('/')}/api/tags"
+    try:
+        with urllib.request.urlopen(url, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        models = [str(m.get("name", "")) for m in data.get("models", [])]
+        if any(m == model_name or m.startswith(f"{model_name}:") for m in models):
+            return f"READY ({model_name} found at {base_url})"
+        found = ", ".join(models[:5]) if models else "none"
+        return (
+            f"MODEL MISSING — Ollama is running, but '{model_name}' was not found "
+            f"(installed: {found}). Run: ollama pull {model_name}"
+        )
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        return (
+            f"UNREACHABLE ({type(exc).__name__}) at {base_url}. "
+            f"Start Ollama with: ollama serve  (and pull: ollama pull {model_name})"
+        )
 
 
 def main() -> None:
@@ -14,20 +38,22 @@ def main() -> None:
         sys.exit(1)
 
     settings = Settings()
-    mode = (
-        f"Ollama live ({settings.ollama_model} @ {settings.ollama_base_url})"
-        if settings.ollama_base_url
-        else "Local Preview Adapter (set OLLAMA_BASE_URL in .env to use qwen2.5-coder:7b)"
-    )
+    if settings.use_template_preview:
+        mode = "Template Preview Mode (NOT live AI — unset USE_TEMPLATE_PREVIEW for Ollama)"
+        ollama_status = "Skipped (explicit template preview mode)"
+    else:
+        mode = f"Ollama LIVE ({settings.ollama_model} @ {settings.ollama_base_url})"
+        ollama_status = _probe_ollama(settings.ollama_base_url, settings.ollama_model)
 
-    print("=" * 68)
+    print("=" * 72)
     print("  Site Studio Agent Orchestrator (Python / FastAPI / LangGraph)")
-    print("=" * 68)
+    print("=" * 72)
     print(f"  Workspace UI : http://{settings.app_host}:{settings.app_port}/")
     print(f"  API Docs     : http://{settings.app_host}:{settings.app_port}/docs")
     print(f"  Health Check : http://{settings.app_host}:{settings.app_port}/healthz")
     print(f"  Model Mode   : {mode}")
-    print("=" * 68)
+    print(f"  Ollama Check : {ollama_status}")
+    print("=" * 72)
 
     uvicorn.run(
         "app.main:app",

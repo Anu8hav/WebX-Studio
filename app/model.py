@@ -251,6 +251,11 @@ class LocalPreviewModel:
 
 
 def create_model(settings: Settings) -> OllamaStructuredModel | LocalPreviewModel:
-    if settings.ollama_base_url:
-        return OllamaStructuredModel(settings)
-    return LocalPreviewModel()
+    if settings.use_template_preview:
+        return LocalPreviewModel()
+    if not settings.ollama_base_url:
+        raise ModelServiceError(
+            "OLLAMA_BASE_URL is not configured. Set OLLAMA_BASE_URL=http://127.0.0.1:11434 "
+            "or set USE_TEMPLATE_PREVIEW=true for template preview mode."
+        )
+    return OllamaStructuredModel(settings)
