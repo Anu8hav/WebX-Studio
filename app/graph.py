@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any, Awaitable, Callable, TypedDict, TypeVar
 
 from langgraph.graph import END, START, StateGraph
@@ -9,9 +10,16 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from app import prompts
-from app.policy import validate_candidate_paths, validate_dependency_manifest
+from app.checkpoints import BatchCheckpointStore
+from app.compliance import format_compliance_prompt_block, resolve_compliance_profile
+from app.policy import (
+    validate_candidate_paths,
+    validate_dependency_manifest,
+    validate_patch_path,
+)
 from app.schemas import (
     ArchitectureContract,
+    BatchFileBundle,
     CodeBundle,
     QualityReview,
     SupervisorOutput,
@@ -25,6 +33,49 @@ ProgressCallback = Callable[
 _PROGRESS_INTERVAL_SECONDS = 10
 _OutputT = TypeVar("_OutputT", bound=BaseModel)
 
+_FASTAPI_ROUTE_RE = re.compile(r"@(?:app|router)\.(?:get|post|put|patch|delete)\([^\n)]+\)")
+_TS_EXPORT_RE = re.compile(r"export\s+(?:async\s+)?(?:function|const|interface|type|class)\s+[A-Za-z0-9_]+")
+
+DEFAULT_GENERATION_BATCHES: list[dict[str, Any]] = [
+    {
+        "id": "batch_1_backend",
+        "label": "FastAPI backend, Pydantic v2 schemas, CORS, seed & tests",
+        "paths": [
+            "backend/requirements.txt",
+            "backend/app/schemas.py",
+            "backend/app/main.py",
+            "backend/migrations/README.md",
+            "backend/seed.py",
+            "backend/tests/test_api.py",
+            "README.md",
+        ],
+        "notes": "Include CORSMiddleware allowing http://localhost:5173, GET /healthz, /api/v1/... CRUD, and privacy endpoints if active.",
+    },
+    {
+        "id": "batch_2_frontend_core",
+        "label": "Vue 3 + Vite + TypeScript config, API service & router",
+        "paths": [
+            "frontend/package.json",
+            "frontend/index.html",
+            "frontend/vite.config.ts",
+            "frontend/tsconfig.json",
+            "frontend/src/main.ts",
+            "frontend/src/services/api.ts",
+            "frontend/src/router.ts",
+        ],
+        "notes": "Use import.meta.env.VITE_API_BASE_URL for native fetch calls matching Batch 1 /api/v1/... routes.",
+    },
+    {
+        "id": "batch_3_frontend_ui",
+        "label": "Vue 3 pages/components & self-contained live preview.html",
+        "paths": [
+            "frontend/src/App.vue",
+            "frontend/preview.html",
+        ],
+        "notes": "Use <script setup lang='ts'>, full WCAG 2.1 AA accessibility, active DPDP/GDPR controls, and polished self-contained preview.html.",
+    },
+]
+
 
 class AgentState(TypedDict, total=False):
     run_id: str
@@ -32,6 +83,7 @@ class AgentState(TypedDict, total=False):
     base_revision: str
     prompt: str
     stack: str
+    compliance_profile: dict[str, Any]
     status: str
     supervisor_summary: str
     clarifying_questions: list[str]
@@ -39,6 +91,8 @@ class AgentState(TypedDict, total=False):
     plan_approved: bool
     plan_revise: bool
     candidate: list[dict[str, str]]
+    completed_batches: list[str]
+    checkpoint_file: str
     verification: dict[str, Any]
     manual_checks: list[dict[str, str]]
     quality_review: dict[str, Any]
@@ -61,7 +115,7 @@ async def _emit(
     await callback(state["run_id"], stage, status, message, metadata)
 
 
-async def _generate_with_progress(
+async def _invoke_with_progress(
     model: Any,
     callback: ProgressCallback,
     state: AgentState,
@@ -72,6 +126,7 @@ async def _generate_with_progress(
     instructions: str,
     context: str,
     schema: type[_OutputT],
+    use_coding_llm: bool = False,
 ) -> _OutputT:
     stop_event = asyncio.Event()
 
@@ -87,11 +142,23 @@ async def _generate_with_progress(
         except asyncio.CancelledError:
             return
         except Exception:
-            # Never mask the primary model error with a secondary heartbeat failure.
             return
+
+    async def status_hook(tag: str, formatted: str) -> None:
+        await _emit(callback, state, stage, status, formatted, {"router_event": tag})
 
     heartbeat = asyncio.create_task(report_progress())
     try:
+        if use_coding_llm and hasattr(model, "invoke_gemini_with_resilience"):
+            return await model.invoke_gemini_with_resilience(
+                role,
+                instructions,
+                context,
+                schema,
+                status_hook=status_hook,
+            )
+        if not use_coding_llm and hasattr(model, "invoke_local"):
+            return await model.invoke_local(role, instructions, context, schema)
         return await model.generate(role, instructions, context, schema)
     finally:
         stop_event.set()
@@ -116,46 +183,174 @@ def _merge_candidate(
     return sorted(by_path.values(), key=lambda item: item["path"])
 
 
-def _validate_bundle(bundle: CodeBundle) -> list[dict[str, str]]:
-    paths = [patch.path for patch in bundle.files]
-    validate_candidate_paths(paths)
-    for patch in bundle.files:
-        validate_dependency_manifest(patch.path, patch.content)
-    return [{"path": patch.path, "content": patch.content} for patch in bundle.files]
+def _normalize_and_validate_files(raw_files: list[Any]) -> list[dict[str, str]]:
+    """Normalize leading ./ prefixes and validate POSIX paths + dependency manifests."""
+    normalized_items: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw_files:
+        raw_path = str(item.path).strip()
+        if raw_path.startswith("./"):
+            raw_path = raw_path[2:]
+        clean_path = validate_patch_path(raw_path)
+        if clean_path in seen:
+            continue
+        seen.add(clean_path)
+        content = str(item.content)
+        validate_dependency_manifest(clean_path, content)
+        normalized_items.append({"path": clean_path, "content": content})
+    validate_candidate_paths([entry["path"] for entry in normalized_items])
+    return normalized_items
 
 
-def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkpointer: Any) -> Any:
-    """Build the bounded six-agent LangGraph pipeline with SQLite checkpoints."""
+def _resolve_generation_batches(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_batches = plan.get("batches")
+    valid_batches: list[dict[str, Any]] = []
+    if isinstance(raw_batches, list) and raw_batches:
+        for idx, batch in enumerate(raw_batches):
+            if not isinstance(batch, dict):
+                continue
+            paths = []
+            for p in batch.get("paths") or []:
+                try:
+                    raw_p = str(p).strip()
+                    if raw_p.startswith("./"):
+                        raw_p = raw_p[2:]
+                    paths.append(validate_patch_path(raw_p))
+                except ValueError:
+                    continue
+            if not paths:
+                continue
+            batch_id = re.sub(r"[^a-z0-9_-]", "_", str(batch.get("id") or f"batch_{idx + 1}").lower())
+            valid_batches.append(
+                {
+                    "id": batch_id[:40] or f"batch_{idx + 1}",
+                    "label": str(batch.get("label") or f"Batch {idx + 1}")[:120],
+                    "paths": list(dict.fromkeys(paths)),
+                    "notes": str(batch.get("notes") or "")[:400],
+                }
+            )
+    if not valid_batches:
+        valid_batches = [dict(b, paths=list(b["paths"])) for b in DEFAULT_GENERATION_BATCHES]
+
+    all_planned_paths = {p for b in valid_batches for p in b["paths"]}
+    if "frontend/preview.html" not in all_planned_paths:
+        valid_batches[-1]["paths"].append("frontend/preview.html")
+    return valid_batches
+
+
+def _summarize_existing_files(files_by_path: dict[str, str]) -> list[dict[str, Any]]:
+    """Build compact signatures of prior batches so Gemini keeps routes & imports aligned."""
+    summaries: list[dict[str, Any]] = []
+    for path in sorted(files_by_path):
+        content = files_by_path[path]
+        entry: dict[str, Any] = {"path": path, "bytes": len(content.encode("utf-8"))}
+        if path.endswith(".py"):
+            routes = _FASTAPI_ROUTE_RE.findall(content)
+            if routes:
+                entry["routes"] = routes[:25]
+        elif path.endswith((".ts", ".js")):
+            exports = _TS_EXPORT_RE.findall(content)
+            if exports:
+                entry["exports"] = exports[:20]
+        summaries.append(entry)
+    return summaries
+
+
+def _select_failing_files(
+    candidate_by_path: dict[str, str],
+    failed_checks: list[dict[str, Any]],
+    blocking_findings: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Send ONLY the failing files + traceback details to Debugger to keep context tight."""
+    targets: set[str] = set()
+    for finding in blocking_findings:
+        path = str(finding.get("path") or "")
+        if path in candidate_by_path:
+            targets.add(path)
+    for check in failed_checks:
+        name = str(check.get("name") or "")
+        detail = str(check.get("detail") or "")
+        if name.startswith("dependencies:"):
+            target = name.split(":", 1)[1]
+            if target in candidate_by_path:
+                targets.add(target)
+        if name in {"preview_safety", "preview_quality", "accessibility_wcag_aa"} or name.startswith("privacy_compliance"):
+            if "frontend/preview.html" in candidate_by_path:
+                targets.add("frontend/preview.html")
+        for path in candidate_by_path:
+            if path in detail:
+                targets.add(path)
+    if not targets:
+        for fallback in ("frontend/preview.html", "backend/app/main.py", "frontend/package.json"):
+            if fallback in candidate_by_path:
+                targets.add(fallback)
+    return [
+        {"path": path, "content": candidate_by_path[path]}
+        for path in sorted(targets)
+    ]
+
+
+def _compact_quality_files(candidate: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Provide lightweight file previews to local Ollama Quality Agent (zero cloud quota)."""
+    items: list[dict[str, Any]] = []
+    for f in candidate:
+        content = f["content"]
+        items.append(
+            {
+                "path": f["path"],
+                "line_count": content.count("\n") + 1,
+                "excerpt": content[:2400] + ("\n/* ...truncated... */" if len(content) > 2400 else ""),
+            }
+        )
+    return items
+
+
+def build_graph(
+    model: Any,
+    progress: ProgressCallback,
+    max_repairs: int,
+    checkpointer: Any,
+    checkpoint_store: BatchCheckpointStore | None = None,
+) -> Any:
+    """Build the hybrid six-agent LangGraph pipeline with SQLite + per-batch JSON checkpoints."""
+
+    def _active_profile(state: AgentState) -> dict[str, Any]:
+        return state.get("compliance_profile") or resolve_compliance_profile(state.get("prompt", ""), "auto")
 
     async def supervisor(state: AgentState) -> dict[str, Any]:
+        profile = _active_profile(state)
         adapter_mode = getattr(model, "mode", "custom")
         await _emit(
             progress,
             state,
             "supervisor",
             "planning",
-            "Supervisor is reviewing the request.",
-            {"adapter": str(adapter_mode)},
+            f"Supervisor (local Ollama) is reviewing the request ({profile['label']}).",
+            {"adapter": str(adapter_mode), "region": str(profile["region"])},
         )
-        result = await _generate_with_progress(
+        # Lightweight JSON routing + active compliance rules only (never raw generated files).
+        result = await _invoke_with_progress(
             model,
             progress,
             state,
             "supervisor",
             "planning",
-            "Supervisor is still reviewing the request.",
+            "Supervisor is still scoping the request.",
             "supervisor",
             prompts.SUPERVISOR,
-            state["prompt"],
+            f"{state['prompt']}\n\n{format_compliance_prompt_block(profile)}",
             SupervisorOutput,
+            use_coding_llm=False,
         )
         return {
+            "compliance_profile": profile,
             "supervisor_summary": result.summary,
             "clarifying_questions": result.clarifying_questions,
             "status": "planning",
         }
 
     async def architect(state: AgentState) -> dict[str, Any]:
+        profile = _active_profile(state)
         is_revision = bool(state.get("plan_revise"))
         await _emit(
             progress,
@@ -164,36 +359,42 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             "planning",
             "Refining architecture contract with your additional requirements."
             if is_revision
-            else "Architecture contract is being prepared.",
+            else f"Architecture agent (local Ollama) is planning complex contract & batches ({profile['label']}).",
         )
         plan_context: dict[str, Any] = {
             "prompt": state["prompt"],
             "supervisor_summary": state.get("supervisor_summary", ""),
             "clarifying_questions": state.get("clarifying_questions", []),
             "target": state["stack"],
+            "compliance_profile": profile,
+            "compliance_rules": format_compliance_prompt_block(profile),
         }
         if is_revision and state.get("plan"):
             plan_context["previous_plan"] = state["plan"]
             plan_context["plan_feedback"] = state.get("feedback", "")
-        plan = await _generate_with_progress(
+        plan = await _invoke_with_progress(
             model,
             progress,
             state,
             "architecture",
             "planning",
-            "Architecture agent is still preparing the contract.",
+            "Architecture agent is still preparing the contract and batches.",
             "architecture",
             prompts.ARCHITECT,
             _json_context(plan_context),
             ArchitectureContract,
+            use_coding_llm=False,
         )
         plan_data = plan.model_dump(mode="json")
-        if not is_revision and state.get("clarifying_questions"):
+        extra_questions = (
+            list(state.get("clarifying_questions", [])) + list(profile.get("clarifying_questions", []))
+        )
+        if not is_revision and extra_questions:
             plan_data["clarifying_questions"] = list(
-                dict.fromkeys(
-                    plan_data["clarifying_questions"] + state["clarifying_questions"]
-                )
+                dict.fromkeys(plan_data["clarifying_questions"] + extra_questions)
             )[:6]
+        if not plan_data.get("batches"):
+            plan_data["batches"] = [dict(b, paths=list(b["paths"])) for b in DEFAULT_GENERATION_BATCHES]
         await _emit(
             progress,
             state,
@@ -204,6 +405,7 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             else "Plan is ready for human review.",
         )
         return {
+            "compliance_profile": profile,
             "plan": plan_data,
             "status": "awaiting_plan",
             "plan_revise": False,
@@ -211,8 +413,6 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         }
 
     async def plan_approval(state: AgentState) -> dict[str, Any]:
-        # Waiting event is emitted once at the end of `architect` so resuming
-        # this node via Command(resume=...) never emits a duplicate event.
         decision = interrupt({"kind": "plan_approval", "plan": state["plan"]})
         feedback = (decision.get("feedback") or "").strip()
         if decision.get("revise"):
@@ -254,7 +454,7 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             state,
             "plan_approval",
             "generating",
-            "Plan approved; candidate generation started.",
+            "Plan approved; batched code generation started.",
         )
         return {
             "plan": plan,
@@ -265,68 +465,268 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         }
 
     async def generator(state: AgentState) -> dict[str, Any]:
+        run_id = state["run_id"]
+        profile = _active_profile(state)
+        compliance_block = format_compliance_prompt_block(profile)
         has_previous = bool(state.get("candidate"))
-        await _emit(
-            progress,
-            state,
-            "code_generation",
-            "generating",
-            "Applying your requested changes to project files and live preview."
-            if has_previous and state.get("feedback")
-            else "Code-generation agent is preparing project files and live preview.",
+        review_feedback = (state.get("feedback") or "").strip()
+        plan = state["plan"]
+
+        # Targeted Gate 2 revision: send only existing summaries + feedback to Gemini coding LLM.
+        if has_previous and review_feedback:
+            await _emit(
+                progress,
+                state,
+                "code_generation",
+                "generating",
+                "Applying your requested changes to project files and live preview.",
+            )
+            existing_map = {f["path"]: f["content"] for f in state.get("candidate", [])}
+            patch_bundle = await _invoke_with_progress(
+                model,
+                progress,
+                state,
+                "code_generation",
+                "generating",
+                "Code-generation agent is still applying requested changes.",
+                "code_generation",
+                prompts.GENERATOR,
+                _json_context(
+                    {
+                        "prompt": state["prompt"],
+                        "contract": plan,
+                        "compliance_profile": profile,
+                        "compliance_rules": compliance_block,
+                        "existing_files_summary": _summarize_existing_files(existing_map),
+                        "review_feedback": review_feedback,
+                        "return_only_changed_files": True,
+                    }
+                ),
+                BatchFileBundle,
+                use_coding_llm=True,
+            )
+            validated_patches = _normalize_and_validate_files(patch_bundle.files)
+            candidate = _merge_candidate(state.get("candidate", []), validated_patches)
+            if checkpoint_store:
+                meta = dict(getattr(model, "last_call_meta", {}) or {})
+                meta["summary"] = patch_bundle.summary
+                checkpoint_store.record_batch(run_id, "revision_patch", validated_patches, meta)
+            return {
+                "candidate": candidate,
+                "status": "verifying",
+                "feedback": "",
+                "review_revise": False,
+            }
+
+        # Batched initial generation with per-batch disk checkpointing under ./checkpoints/<run_id>.json
+        batches = _resolve_generation_batches(plan)
+        ckpt_data: dict[str, Any] = {}
+        ckpt_path_str = ""
+        if checkpoint_store:
+            ckpt_data = checkpoint_store.initialize_if_missing(
+                run_id, state["prompt"], profile, plan, batches
+            )
+            ckpt_path_str = str(checkpoint_store.path_for(run_id))
+
+        files_by_path: dict[str, str] = {
+            f["path"]: f["content"] for f in state.get("candidate", [])
+        }
+        if ckpt_data.get("files"):
+            for path, content in ckpt_data["files"].items():
+                files_by_path[path] = content
+        completed_batches: list[str] = list(ckpt_data.get("completed_batches") or state.get("completed_batches") or [])
+
+        # Fast path for built-in offline template preview mode.
+        if getattr(model, "mode", "") == "preview_adapter":
+            await _emit(
+                progress,
+                state,
+                "code_generation",
+                "generating",
+                f"Template preview adapter is assembling project files ({profile['label']}).",
+            )
+            bundle = await _invoke_with_progress(
+                model,
+                progress,
+                state,
+                "code_generation",
+                "generating",
+                "Template preview adapter is still building starter files.",
+                "code_generation",
+                prompts.GENERATOR,
+                _json_context(
+                    {
+                        "prompt": state["prompt"],
+                        "contract": plan,
+                        "compliance_profile": profile,
+                        "compliance_rules": compliance_block,
+                        "review_feedback": review_feedback,
+                    }
+                ),
+                CodeBundle,
+                use_coding_llm=False,
+            )
+            validated = _normalize_and_validate_files(bundle.files)
+            for item in validated:
+                files_by_path[item["path"]] = item["content"]
+            completed_batches = [b["id"] for b in batches]
+            if checkpoint_store:
+                checkpoint_store.record_batch(
+                    run_id,
+                    "preview_bundle",
+                    validated,
+                    {"provider": "preview_adapter", "model": getattr(model, "model_name", "preview"), "summary": bundle.summary},
+                )
+        else:
+            total = len(batches)
+            for idx, batch in enumerate(batches, start=1):
+                batch_id = batch["id"]
+                if batch_id in completed_batches:
+                    await _emit(
+                        progress,
+                        state,
+                        "code_generation",
+                        "generating",
+                        f"[RESUMED] Skipping completed batch {idx}/{total}: {batch['label']}.",
+                        {"batch_id": batch_id, "resumed": True},
+                    )
+                    continue
+
+                await _emit(
+                    progress,
+                    state,
+                    "code_generation",
+                    "generating",
+                    f"Codegen batch {idx}/{total}: {batch['label']} ({profile['label']}).",
+                    {"batch_id": batch_id, "batch_index": idx, "batch_total": total},
+                )
+                try:
+                    batch_bundle = await _invoke_with_progress(
+                        model,
+                        progress,
+                        state,
+                        "code_generation",
+                        "generating",
+                        f"Codegen is still building batch {idx}/{total}: {batch['label']}.",
+                        "code_generation",
+                        prompts.GENERATOR,
+                        _json_context(
+                            {
+                                "prompt": state["prompt"],
+                                "contract": plan,
+                                "batch": batch,
+                                "compliance_profile": profile,
+                                "compliance_rules": compliance_block,
+                                "existing_files_summary": _summarize_existing_files(files_by_path),
+                                "review_feedback": review_feedback,
+                                "return_only_changed_files": False,
+                            }
+                        ),
+                        BatchFileBundle,
+                        use_coding_llm=True,
+                    )
+                    validated_batch = _normalize_and_validate_files(batch_bundle.files)
+                    for item in validated_batch:
+                        files_by_path[item["path"]] = item["content"]
+                    if batch_id not in completed_batches:
+                        completed_batches.append(batch_id)
+                    if checkpoint_store:
+                        meta = dict(getattr(model, "last_call_meta", {}) or {})
+                        meta["summary"] = batch_bundle.summary
+                        checkpoint_store.record_batch(run_id, batch_id, validated_batch, meta)
+                except Exception as exc:
+                    if checkpoint_store:
+                        checkpoint_store.mark_status(run_id, "paused", str(exc))
+                    raise
+
+            # Guarantee frontend/preview.html exists so the sandboxed live preview always renders at the end.
+            if "frontend/preview.html" not in files_by_path:
+                await _emit(
+                    progress,
+                    state,
+                    "code_generation",
+                    "generating",
+                    "Generating standalone frontend/preview.html for sandboxed live preview.",
+                )
+                preview_bundle = await _invoke_with_progress(
+                    model,
+                    progress,
+                    state,
+                    "code_generation",
+                    "generating",
+                    "Still generating frontend/preview.html.",
+                    "code_generation",
+                    prompts.GENERATOR,
+                    _json_context(
+                        {
+                            "prompt": state["prompt"],
+                            "contract": plan,
+                            "batch": {
+                                "id": "batch_preview_html",
+                                "label": "Standalone sandboxed frontend/preview.html",
+                                "paths": ["frontend/preview.html"],
+                                "notes": "Build complete self-contained HTML/CSS/JS live preview with zero network calls, WCAG 2.1 AA, and active DPDP/GDPR controls.",
+                            },
+                            "compliance_profile": profile,
+                            "compliance_rules": compliance_block,
+                            "existing_files_summary": _summarize_existing_files(files_by_path),
+                            "review_feedback": review_feedback,
+                        }
+                    ),
+                    BatchFileBundle,
+                    use_coding_llm=True,
+                )
+                validated_preview = _normalize_and_validate_files(preview_bundle.files)
+                for item in validated_preview:
+                    files_by_path[item["path"]] = item["content"]
+                if checkpoint_store:
+                    meta = dict(getattr(model, "last_call_meta", {}) or {})
+                    meta["summary"] = preview_bundle.summary
+                    checkpoint_store.record_batch(run_id, "batch_preview_html", validated_preview, meta)
+
+        candidate = sorted(
+            [{"path": path, "content": content} for path, content in files_by_path.items()],
+            key=lambda item: item["path"],
         )
-        bundle = await _generate_with_progress(
-            model,
-            progress,
-            state,
-            "code_generation",
-            "generating",
-            "Code-generation agent is still preparing project files.",
-            "code_generation",
-            prompts.GENERATOR,
-            _json_context(
-                {
-                    "prompt": state["prompt"],
-                    "contract": state["plan"],
-                    "previous_candidate": state.get("candidate", []),
-                    "review_feedback": state.get("feedback", ""),
-                    "return_only_changed_files": has_previous,
-                }
-            ),
-            CodeBundle,
-        )
-        candidate = _merge_candidate(state.get("candidate", []), _validate_bundle(bundle))
         validate_candidate_paths([file["path"] for file in candidate])
+        if checkpoint_store:
+            checkpoint_store.mark_status(run_id, "generated", None)
         return {
             "candidate": candidate,
+            "completed_batches": completed_batches,
+            "checkpoint_file": ckpt_path_str,
             "status": "verifying",
             "feedback": "",
             "review_revise": False,
         }
 
     async def tester(state: AgentState) -> dict[str, Any]:
+        profile = _active_profile(state)
         await _emit(
             progress,
             state,
             "testing",
             "verifying",
-            "Testing agent is preparing checks; static verification is running.",
+            f"Testing agent (local Ollama) is running static, privacy, and WCAG 2.1 AA checks ({profile['label']}).",
         )
         verification = verify_candidate(
             state.get("candidate", []),
             state["plan"]["acceptance_checks"],
+            profile,
         )
-        test_plan = await _generate_with_progress(
+        test_plan = await _invoke_with_progress(
             model,
             progress,
             state,
             "testing",
             "verifying",
-            "Testing agent is still preparing checks.",
+            "Testing agent is still preparing manual checks.",
             "testing",
             prompts.TESTER,
             _json_context(
                 {
+                    "compliance_profile": profile,
+                    "compliance_rules": format_compliance_prompt_block(profile),
                     "failed_static_checks": [
                         check for check in verification["checks"] if not check["passed"]
                     ],
@@ -334,6 +734,7 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
                 }
             ),
             TestAgentOutput,
+            use_coding_llm=False,
         )
         await _emit(
             progress,
@@ -350,13 +751,19 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         }
 
     async def debugger(state: AgentState) -> dict[str, Any]:
+        next_retry = state.get("repair_count", 0) + 1
+        escalate_to_gemini = next_retry >= 2
         await _emit(
             progress,
             state,
             "debugging",
             "repairing",
-            "Debugging agent is addressing the smallest set of reported findings.",
-            {"repair_count": state.get("repair_count", 0) + 1},
+            (
+                f"Debugging agent retry #{next_retry} escalating failing file(s) to Gemini coding model."
+                if escalate_to_gemini
+                else f"Debugging agent retry #{next_retry} (local Ollama) fixing failing file(s)."
+            ),
+            {"repair_count": next_retry, "escalated": escalate_to_gemini},
         )
         candidate_by_path = {file["path"]: file["content"] for file in state.get("candidate", [])}
         failed_checks = [
@@ -367,15 +774,17 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             finding for finding in state.get("quality_review", {}).get("findings", [])
             if finding["severity"] == "blocking"
         ]
+        failing_files = _select_failing_files(candidate_by_path, failed_checks, blocking_findings)
+        profile = _active_profile(state)
         context = {
+            "compliance_profile": profile,
+            "compliance_rules": format_compliance_prompt_block(profile),
             "failed_static_checks": failed_checks,
             "blocking_quality_findings": blocking_findings,
-            "candidate_files": [
-                {"path": path, "content": candidate_by_path[path]}
-                for path in sorted(candidate_by_path)
-            ],
+            "candidate_files": failing_files,
+            "repair_attempt": next_retry,
         }
-        bundle = await _generate_with_progress(
+        bundle = await _invoke_with_progress(
             model,
             progress,
             state,
@@ -385,25 +794,32 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             "debugging",
             prompts.DEBUGGER,
             _json_context(context),
-            CodeBundle,
+            BatchFileBundle,
+            use_coding_llm=escalate_to_gemini,
         )
-        candidate = _merge_candidate(state.get("candidate", []), _validate_bundle(bundle))
+        validated_fixes = _normalize_and_validate_files(bundle.files)
+        candidate = _merge_candidate(state.get("candidate", []), validated_fixes)
+        if checkpoint_store:
+            meta = dict(getattr(model, "last_call_meta", {}) or {})
+            meta["summary"] = bundle.summary
+            checkpoint_store.record_batch(state["run_id"], f"debug_retry_{next_retry}", validated_fixes, meta)
         return {
             "candidate": candidate,
-            "repair_count": state.get("repair_count", 0) + 1,
+            "repair_count": next_retry,
             "quality_review": {},
             "status": "verifying",
         }
 
     async def quality(state: AgentState) -> dict[str, Any]:
+        profile = _active_profile(state)
         await _emit(
             progress,
             state,
             "code_quality",
             "quality_review",
-            "Code quality agent is reviewing the candidate.",
+            "Code quality agent (local Ollama) is reviewing the candidate.",
         )
-        response = await _generate_with_progress(
+        response = await _invoke_with_progress(
             model,
             progress,
             state,
@@ -415,11 +831,14 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             _json_context(
                 {
                     "contract": state["plan"],
-                    "candidate_files": state.get("candidate", []),
+                    "compliance_profile": profile,
+                    "compliance_rules": format_compliance_prompt_block(profile),
+                    "candidate_files": _compact_quality_files(state.get("candidate", [])),
                     "static_verification": state.get("verification", {}),
                 }
             ),
             QualityReview,
+            use_coding_llm=False,
         )
         known_paths = {file["path"] for file in state.get("candidate", [])}
         findings = [
@@ -443,8 +862,6 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         }
 
     async def candidate_review(state: AgentState) -> dict[str, Any]:
-        # Waiting event is emitted once at the end of `quality` so resuming
-        # this node via Command(resume=...) never emits a duplicate event.
         decision = interrupt(
             {
                 "kind": "candidate_review",
@@ -473,6 +890,8 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
             }
         approved = bool(decision.get("approved", False))
         next_status = "approved" if approved else "rejected"
+        if checkpoint_store:
+            checkpoint_store.mark_status(state["run_id"], next_status, None)
         await _emit(
             progress,
             state,
@@ -491,6 +910,8 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
         }
 
     async def stop_failed(state: AgentState) -> dict[str, Any]:
+        if checkpoint_store:
+            checkpoint_store.mark_status(state["run_id"], "failed", "verification_failed")
         await _emit(
             progress,
             state,
@@ -515,6 +936,7 @@ def build_graph(model: Any, progress: ProgressCallback, max_repairs: int, checkp
     builder.add_edge(START, "supervisor")
     builder.add_edge("supervisor", "architect")
     builder.add_edge("architect", "plan_approval")
+
     def route_plan_approval(state: AgentState) -> str:
         if state.get("plan_revise"):
             return "revise"

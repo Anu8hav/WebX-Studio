@@ -1,3 +1,4 @@
+import type { ComplianceProfile } from "./compliance.js";
 import { buildArchitectureContract, buildCandidateBundle } from "./previewTemplates.js";
 import type {
   ArchitectureContract,
@@ -353,14 +354,20 @@ export class LocalPreviewModel implements StructuredModel {
     if (schemaKind === "ArchitectureContract") {
       let prompt = context;
       let planFeedback = "";
+      let complianceProfile: ComplianceProfile | undefined;
       try {
-        const parsed = JSON.parse(context) as { prompt?: string; plan_feedback?: string };
+        const parsed = JSON.parse(context) as {
+          prompt?: string;
+          plan_feedback?: string;
+          compliance_profile?: ComplianceProfile;
+        };
         if (parsed.prompt) prompt = parsed.prompt;
         if (typeof parsed.plan_feedback === "string") planFeedback = parsed.plan_feedback.trim();
+        if (parsed.compliance_profile) complianceProfile = parsed.compliance_profile;
       } catch {
         // use raw context
       }
-      const contract: ArchitectureContract = buildArchitectureContract(prompt);
+      const contract: ArchitectureContract = buildArchitectureContract(prompt, complianceProfile);
       if (planFeedback) {
         contract.summary = `${contract.summary} Updated with reviewer notes: ${planFeedback.slice(0, 180)}`;
         contract.assumptions.push(`Reviewer requirement incorporated: ${planFeedback.slice(0, 240)}`);
@@ -371,17 +378,20 @@ export class LocalPreviewModel implements StructuredModel {
     if (schemaKind === "CodeBundle") {
       let prompt = "";
       let contract: ArchitectureContract | undefined;
+      let complianceProfile: ComplianceProfile | undefined;
       try {
         const parsed = JSON.parse(context) as {
           contract?: ArchitectureContract;
           prompt?: string;
+          compliance_profile?: ComplianceProfile;
         };
         contract = parsed.contract;
+        complianceProfile = parsed.compliance_profile;
         prompt = parsed.prompt || contract?.title + " " + (contract?.summary ?? "");
       } catch {
         prompt = context;
       }
-      const bundle: CodeBundle = buildCandidateBundle(prompt, contract);
+      const bundle: CodeBundle = buildCandidateBundle(prompt, contract, complianceProfile);
       return bundle as T;
     }
 

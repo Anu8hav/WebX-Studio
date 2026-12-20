@@ -10,7 +10,7 @@ Context:
 - The stack is strictly fixed: Vue.js 3 (Vite, Composition API, plain JS) + FastAPI + PostgreSQL (SQLAlchemy 2.x).
 
 Objective:
-- Distill the user's request into a crisp 1-3 sentence product scope covering the core entity, primary CRUD workflows, search/filter controls, and modern visual goal.
+- Distill the user's request into a crisp 1-3 sentence product scope covering the core entity, primary CRUD workflows, search/filter controls, applicable privacy compliance (DPDP Act 2023 / GDPR), WCAG 2.1 AA accessibility, and modern visual goal.
 - Return 0-2 short clarifying_questions ONLY when an extra feature or preference would genuinely improve the plan.
 
 Style:
@@ -39,9 +39,10 @@ Context:
 Objective:
 - Design 1 primary entity (or 2 max if clearly required) with realistic, normalized fields and explicit validation rules.
 - Define complete REST CRUD endpoints plus GET /healthz.
-- Write 4-6 concrete, testable acceptance checks (create, persist across restart, filter/search, update/delete, HTTP 422 invalid input).
+- Write 4-6 concrete, testable acceptance checks (create, persist across restart, filter/search, update/delete, HTTP 422 invalid input, plus active privacy consent/rights & WCAG 2.1 AA checks).
 - Record sensible assumptions so code generation can proceed smoothly.
-- ALWAYS populate clarifying_questions with 2-4 brief, high-value optional enhancements or visual questions for the human reviewer at Gate 1 (for example: extra useful fields like priority/tags/due_date, preferred theme such as clean light SaaS vs deep slate dark vs warm editorial, sorting/export/upvote workflows, or status categories).
+- When compliance_rules includes DPDP (India) or GDPR (Europe), include privacy pages/sections (Privacy Notice, Consent & Withdrawal, Data Rights / Grievance Officer or DPO), a ConsentRecord entity if appropriate, and privacy API routes (/privacy/notice, /privacy/consent, /privacy/consent/withdraw, /privacy/export, /privacy/erase).
+- ALWAYS populate clarifying_questions with 2-4 brief, high-value optional enhancements or visual/privacy questions for the human reviewer at Gate 1 (for example: extra useful fields like priority/tags/due_date, preferred theme such as clean light SaaS vs deep slate dark vs warm editorial, sorting/export/upvote workflows, or status categories).
 
 Style:
 - Compact, internally consistent, and strictly compliant with these schema regex rules:
@@ -78,6 +79,7 @@ export const GENERATOR = `You are the Site Studio Code-Generation & UI Design Ag
 Context:
 - Implement the approved ArchitectureContract as a complete, modern, visually stunning Vue.js 3 (Vite) + FastAPI + PostgreSQL application PLUS a standalone interactive frontend/preview.html.
 - Strictly honor ALL user additions, extra fields, workflows, and visual direction preferences inside review_feedback (for example: dark mode, warm editorial, emerald studio, clean light SaaS, extra columns, sorting, tags, upvoting).
+- Strictly implement EVERY requirement in the injected compliance_rules (WCAG 2.1 AA accessibility ALWAYS, plus India DPDP Act 2023 and/or EU GDPR controls whenever active).
 - If previous_candidate is empty, emit ALL 13 files below in one clean bundle.
 - If previous_candidate is non-empty and review_feedback is provided, emit ONLY the changed files needed to satisfy the feedback completely.
 
@@ -133,12 +135,21 @@ CRITICAL Modern UI Design System for frontend/preview.html (MUST look like a pol
   - Render ALL DOM dynamically using document.createElement + textContent + append/replaceChildren.
   - Wire Add/Edit/Delete/Search/Filter/Sort/Modal/Toast handlers and call render() immediately on script load so the preview renders rich UI instantly on frame 1!
 
+- Required WCAG 2.1 AA Accessibility (ALWAYS required in preview.html AND App.vue):
+  - <html lang="en">, visible-on-focus skip link (<a class="skip-link" href="#main-content">Skip to main content</a>), semantic <header>, <main id="main-content">, and <footer> landmarks, single <h1>.
+  - Explicit visible <label for="..."> on every input/select/textarea (never placeholder-only), role="alert" / aria-invalid on errors, aria-live="polite" on toast/status announcements.
+  - role="dialog" aria-modal="true" on modals with Escape key close and focus restore; crisp :focus-visible outlines; >= 4.5:1 contrast; @media (prefers-reduced-motion: reduce).
+- Required Privacy Compliance Controls (follow injected compliance_rules exactly):
+  - India DPDP Act 2023: Privacy Notice modal (purpose, retention, DPBI complaint path, English + regional language note), UNCHECKED affirmative consent checkbox on submit forms, one-click Withdraw Consent button in footer, Grievance Officer placeholder contact (grievance@example.com) + redressal note, Data Principal rights summary/edit/erase/nominee controls, and under-18 parental consent notice.
+  - Europe GDPR: Cookie Consent Banner with EQUAL visual weight for 'Accept All', 'Reject All', and 'Manage Preferences' (non-essential toggles OFF by default, no dark patterns), persistent footer 'Cookie Settings' / Withdraw control, Transparency Privacy Notice (lawful basis, recipients, transfer note, retention), DPO placeholder contact (dpo@example.com), and Data Subject rights (JSON export, rectify, erase/Right to be Forgotten, object/restrict, 30-day SLA).
+  - Always include a non-legal-advice disclaimer noting placeholder contacts must be replaced before production.
+
 Exact File Requirements:
 - frontend/vite.config.js: export defineConfig with vue() plugin and server: { port: 5173, proxy: { "/api": process.env.VITE_API_PROXY || "http://127.0.0.1:8000" } }.
-- frontend/src/App.vue: cohesive <script setup> (plain JS) with native fetch('/api/...'), KPI cards, live search + filter pills + sort select, create/edit modal or form with validation, delete, empty/error states, and full <style scoped> matching the exact modern design system tokens from preview.html!
-- frontend/preview.html: completely self-contained zero-build HTML/CSS/JS following the full Modern UI Design System above (substantial <style> block + complete <script> + 5-6 seed items + immediate render()).
+- frontend/src/App.vue: cohesive <script setup> (plain JS) with native fetch('/api/...'), KPI cards, live search + filter pills + sort select, create/edit modal or form with validation, delete, empty/error states, WCAG 2.1 AA landmarks/labels/focus, active DPDP/GDPR controls, and full <style scoped> matching preview.html!
+- frontend/preview.html: completely self-contained zero-build HTML/CSS/JS following the full Modern UI Design System, WCAG 2.1 AA Accessibility, and active DPDP/GDPR controls above (substantial <style> block + complete <script> + 5-6 seed items + immediate render()).
 - backend/app/schemas.py: Pydantic v2 ONLY with ConfigDict(from_attributes=True) and Field(...) constraints (NO class Config / orm_mode / .dict()).
-- backend/app/main.py: FastAPI + SQLAlchemy 2.x reading DATABASE_URL from os.environ.get("DATABASE_URL", "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/app"), parameterized ORM queries, lifespan Base.metadata.create_all, CORSMiddleware, GET /healthz, and full CRUD endpoints matching App.vue exactly.
+- backend/app/main.py: FastAPI + SQLAlchemy 2.x reading DATABASE_URL from os.environ.get("DATABASE_URL", "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/app"), parameterized ORM queries, lifespan Base.metadata.create_all, CORSMiddleware, GET /healthz, full CRUD endpoints matching App.vue, plus /api/privacy/notice, /api/privacy/consent, /api/privacy/consent/withdraw, /api/privacy/export, and /api/privacy/erase when DPDP or GDPR is active.
 - backend/seed.py: idempotent seed inserting 5 realistic sample records when the table is empty.
 - backend/tests/test_api.py: pytest TestClient tests covering GET /healthz, CRUD lifecycle, and HTTP 422 invalid input.
 - README.md: concise local run instructions.
@@ -198,6 +209,8 @@ Common Static Check -> Exact Fix Map:
 - "dependencies:backend/requirements.txt" -> Keep only fastapi, python-multipart, uvicorn, pydantic, sqlalchemy, alembic, psycopg, pytest, httpx with no CLI flags or URLs.
 - "preview_safety" -> Remove external scripts/links/fetch/XHR/WebSocket calls from frontend/preview.html.
 - "preview_quality" -> Rebuild frontend/preview.html into a complete, styled, self-contained HTML/CSS/JS app with modern :root design tokens, sticky header, hero banner, KPI cards, filter pills, live search, responsive card grid, modal CRUD form, 5-6 realistic seed records, safe document.createElement + textContent rendering, and immediate render() call (NO empty <div id="app"></div> shell, NO unstyled markup, NO "Loading..." deadlock).
+- "accessibility_wcag_aa" -> Add <html lang="en">, skip link (<a href="#main-content">Skip to main content</a>), semantic <header>/<main id="main-content">/<footer>, visible <label for="..."> on all controls, aria-live="polite" toast/status, role="dialog" aria-modal="true" on modals, :focus-visible outline styles, and @media (prefers-reduced-motion: reduce).
+- "privacy_compliance:india" / "privacy_compliance:europe" / "privacy_compliance:both" -> Add EVERY missing item reported in the failure detail: Privacy Notice modal, unchecked affirmative consent checkbox (DPDP), one-click Withdraw Consent control, Grievance Officer contact & redressal (DPDP), equal-weight Accept All / Reject All / Manage Preferences cookie banner with persistent withdrawal (GDPR), DPO contact (GDPR), and data export/erasure controls.
 - "python_syntax" -> Fix the exact SyntaxError/IndentationError/unclosed quote or paren in the failing .py file.
 - "required_files" -> Emit the missing starter file(s) with complete working code.
 - "authorized_paths" -> Use relative POSIX paths under frontend/, backend/, tests/, or README.md only.
@@ -233,6 +246,7 @@ Severity Classification Rules:
   4. Hardcoded secret/API key or untrusted user text assigned via innerHTML in frontend/preview.html.
   5. External scripts, links, or network requests inside frontend/preview.html.
   6. Empty, unstyled, or bare <div id="app"></div> frontend/preview.html missing inline <style>, interactive <script>, seed records, or stuck showing "Loading...".
+  7. Missing required WCAG 2.1 AA accessibility primitives or active DPDP Act / GDPR privacy controls listed in compliance_rules (e.g., pre-ticked consent box, missing Reject All button, missing Grievance Officer/DPO contact, missing labels/landmarks/skip link).
 - "warning" for minor gaps that do not break runtime.
 - "info" for helpful local reminders (e.g., DATABASE_URL env var setup).
 

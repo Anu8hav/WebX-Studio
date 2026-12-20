@@ -88,6 +88,7 @@ class OllamaStructuredModel:
                 "model": self.settings.ollama_model,
                 "stream": False,
                 "think": self.settings.ollama_think,
+                "keep_alive": self.settings.ollama_keep_alive,
                 "format": schema.model_json_schema(),
                 "options": {
                     **role_opts,
@@ -197,31 +198,48 @@ class LocalPreviewModel:
         if schema is ArchitectureContract:
             prompt = context
             plan_feedback = ""
+            compliance_profile: dict[str, Any] | None = None
             try:
                 parsed: dict[str, Any] = json.loads(context)
                 if isinstance(parsed.get("prompt"), str):
                     prompt = parsed["prompt"]
                 if isinstance(parsed.get("plan_feedback"), str):
                     plan_feedback = parsed["plan_feedback"].strip()
+                if isinstance(parsed.get("compliance_profile"), dict):
+                    compliance_profile = parsed["compliance_profile"]
             except json.JSONDecodeError:
                 pass
-            contract = build_architecture_contract(prompt)
+            contract = build_architecture_contract(prompt, compliance_profile)
             if plan_feedback:
                 contract["summary"] = f"{contract['summary']} Updated with reviewer notes: {plan_feedback[:180]}"
                 contract["assumptions"].append(f"Reviewer requirement incorporated: {plan_feedback[:240]}")
             return schema.model_validate(contract)
-        if schema is CodeBundle:
+        if schema is CodeBundle or schema.__name__ == "BatchFileBundle":
             prompt = ""
             contract = None
+            compliance_profile = None
+            batch_paths: list[str] | None = None
             try:
                 parsed = json.loads(context)
                 contract = parsed.get("contract")
+                if isinstance(parsed.get("compliance_profile"), dict):
+                    compliance_profile = parsed["compliance_profile"]
+                if isinstance(parsed.get("batch"), dict) and isinstance(parsed["batch"].get("paths"), list):
+                    batch_paths = [str(p) for p in parsed["batch"]["paths"]]
                 prompt = parsed.get("prompt") or (
                     f"{(contract or {}).get('title', '')} {(contract or {}).get('summary', '')}"
                 )
             except json.JSONDecodeError:
                 prompt = context
-            return schema.model_validate(build_candidate_bundle(prompt, contract))
+            bundle = build_candidate_bundle(prompt, contract, compliance_profile)
+            if schema.__name__ == "BatchFileBundle" and batch_paths:
+                requested = set(batch_paths)
+                filtered = [f for f in bundle["files"] if f["path"] in requested]
+                if filtered:
+                    return schema.model_validate(
+                        {"summary": f"Generated {len(filtered)} batch file(s).", "files": filtered}
+                    )
+            return schema.model_validate(bundle)
         if schema is TestAgentOutput:
             return schema.model_validate(
                 {

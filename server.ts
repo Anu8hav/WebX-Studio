@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { type NextFunction, type Request, type Response } from "express";
+import { getPolicyPackCatalog, resolveComplianceProfile } from "./src/compliance.js";
 import { OrchestrationEngine } from "./src/graph.js";
 import { ModelServiceError, createModel } from "./src/model.js";
 import { unsupportedStackMessage, unsupportedStackRequested } from "./src/policy.js";
@@ -201,6 +202,7 @@ app.get("/v1/meta", verifyApiKey, (_req: Request, res: Response) => {
       ],
       roots: ["frontend/", "backend/", "tests/", "README.md"],
     },
+    compliance_packs: getPolicyPackCatalog(),
   });
 });
 
@@ -272,12 +274,14 @@ app.post("/v1/runs", verifyApiKey, (req: Request, res: Response) => {
   }
 
   const runId = crypto.randomUUID();
+  const complianceProfile = resolveComplianceProfile(payload.prompt, payload.compliance_region);
   const initialState: AgentState = {
     run_id: runId,
     project_id: payload.project_id,
     base_revision: payload.base_revision,
     prompt: payload.prompt,
     stack: SUPPORTED_STACK,
+    compliance_profile: complianceProfile,
     status: "queued",
     repair_count: 0,
     plan_approved: false,

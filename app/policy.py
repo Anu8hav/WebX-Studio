@@ -23,8 +23,11 @@ ALLOWED_ROOTS = ("frontend/", "backend/", "tests/")
 ALLOWED_ROOT_FILES = {"README.md"}
 ALLOWED_NPM_DEPENDENCIES = {
     "vue",
+    "vue-router",
     "vite",
     "@vitejs/plugin-vue",
+    "typescript",
+    "vue-tsc",
 }
 ALLOWED_PYTHON_DEPENDENCIES = {
     "fastapi",
@@ -62,7 +65,9 @@ _UNSAFE_SCRIPT_RE = re.compile(
     r"(?:&&|\|\||[;|`]|\$\(|curl\b|wget\b|powershell\b|cmd\s+/c|\b(?:sh|bash|zsh)\s+-c|\beval\b|\bnode\s+-e)",
     re.IGNORECASE,
 )
-_ALLOWED_VITE_SCRIPT_RE = re.compile(r"^vite(?:\s+(?:build|preview|--host(?:\s+\S+)?|--port(?:\s+\d+)?))*$")
+_ALLOWED_VITE_SCRIPT_RE = re.compile(
+    r"^(?:vite(?:\s+(?:build|preview|--host(?:\s+\S+)?|--port(?:\s+\d+)?))*|vue-tsc(?:\s+--noEmit)?)$"
+)
 _UNSAFE_NPM_VERSION_RE = re.compile(
     r"^(?:git\+|https?://|file:|link:|github:|gitlab:|bitbucket:|ssh://|workspace:)",
     re.IGNORECASE,

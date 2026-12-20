@@ -25,6 +25,7 @@
   // Elements
   const runForm = document.getElementById("run-form");
   const promptInput = document.getElementById("prompt-input");
+  const regionSelect = document.getElementById("region-select");
   const runBtn = document.getElementById("run-btn");
   const cancelBtn = document.getElementById("cancel-btn");
   const topExportBtn = document.getElementById("top-export-btn");
@@ -343,9 +344,50 @@
   }
 
   function renderPlan(state) {
-    if (!state.plan && !state.supervisor_summary) return;
+    if (!state.plan && !state.supervisor_summary && !state.compliance_profile) return;
     const stack = document.createElement("div");
     stack.className = "plan-stack";
+
+    if (state.compliance_profile) {
+      const cp = state.compliance_profile;
+      const body = document.createElement("div");
+      const metaRow = document.createElement("div");
+      metaRow.className = "compliance-meta-row";
+      const sourceText =
+        cp.source === "manual"
+          ? "Manual selection"
+          : cp.source === "auto_detected"
+            ? "Auto-detected from prompt"
+            : "Default global (accessibility)";
+      const labelSpan = document.createElement("span");
+      const labelStrong = document.createElement("strong");
+      labelStrong.textContent = "Target: ";
+      labelSpan.append(labelStrong, document.createTextNode(cp.label || cp.region || "Global"));
+      const srcSpan = document.createElement("span");
+      srcSpan.className = "compliance-source";
+      srcSpan.textContent = sourceText;
+      metaRow.append(labelSpan, srcSpan);
+      body.appendChild(metaRow);
+
+      if (Array.isArray(cp.matched_signals) && cp.matched_signals.length) {
+        const sig = document.createElement("p");
+        sig.style.marginBottom = "8px";
+        sig.textContent = "Matched signals: " + cp.matched_signals.join(", ");
+        body.appendChild(sig);
+      }
+
+      if (Array.isArray(cp.required_controls) && cp.required_controls.length) {
+        body.appendChild(makeList(cp.required_controls));
+      }
+
+      if (cp.disclaimer) {
+        const disc = document.createElement("p");
+        disc.className = "disclaimer-note";
+        disc.textContent = cp.disclaimer;
+        body.appendChild(disc);
+      }
+      stack.appendChild(buildSectionCard("Compliance & Accessibility Profile", body));
+    }
 
     if (state.plan) {
       const hero = document.createElement("section");
@@ -617,6 +659,7 @@
           project_id: "site-studio-ui",
           base_revision: "local",
           prompt,
+          compliance_region: regionSelect ? regionSelect.value : "auto",
         }),
       });
       activeRunId = accepted.run_id;
@@ -772,6 +815,45 @@
         " · npm: " + (meta.allowlists.npm || []).join(", ") +
         " · Python: " + (meta.allowlists.python || []).join(", ");
       allow.append(ah, ap);
+
+      const packsEl = document.getElementById("compliance-packs-panel");
+      if (packsEl) {
+        packsEl.replaceChildren();
+        const packs = Array.isArray(meta.compliance_packs) ? meta.compliance_packs : [];
+        if (packs.length) {
+          const ph = document.createElement("h2");
+          ph.textContent = "Compliance & Accessibility Policy Packs";
+          const pp = document.createElement("p");
+          pp.textContent =
+            "Structured local rule packs injected directly into agent prompts and enforced by automated static checks during testing and auto-repair.";
+          const pGrid = document.createElement("div");
+          pGrid.className = "packs-grid";
+          packs.forEach((pack) => {
+            const card = document.createElement("article");
+            card.className = "pack-card";
+            const jur = document.createElement("div");
+            jur.className = "pack-jurisdiction";
+            jur.textContent = pack.jurisdiction || pack.id;
+            const title = document.createElement("h3");
+            title.textContent = pack.name;
+            const sum = document.createElement("p");
+            sum.className = "meta-text";
+            sum.textContent = pack.summary || "";
+            const ul = document.createElement("ul");
+            ul.className = "pack-rule-list";
+            (pack.rules || []).forEach((rule) => {
+              const li = document.createElement("li");
+              const st = document.createElement("strong");
+              st.textContent = rule.title + ": ";
+              li.append(st, document.createTextNode(rule.requirement));
+              ul.appendChild(li);
+            });
+            card.append(jur, title, sum, ul);
+            pGrid.appendChild(card);
+          });
+          packsEl.append(ph, pp, pGrid);
+        }
+      }
     } catch (err) {
       showToast(err.message);
     }

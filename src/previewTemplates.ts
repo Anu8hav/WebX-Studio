@@ -1,4 +1,28 @@
-import type { ArchitectureContract, CodeBundle, EntityContract } from "./schemas.js";
+import type { ComplianceProfile } from "./compliance.js";
+import type { ApiOperation, ArchitectureContract, CodeBundle, EntityContract } from "./schemas.js";
+
+const DISCLAIMER =
+  "Automated starter template — not legal advice. " +
+  "Review notices, retention periods, and officer contacts with a qualified privacy professional before production.";
+
+function normalizeRegion(profile?: ComplianceProfile | null): "india" | "europe" | "both" | "global" {
+  const r = String(profile?.region ?? "global").toLowerCase();
+  if (r === "india" || r === "europe" || r === "both") return r;
+  return "global";
+}
+
+function regionLabel(region: "india" | "europe" | "both" | "global"): string {
+  switch (region) {
+    case "india":
+      return "India (DPDP Act 2023) + WCAG 2.1 AA";
+    case "europe":
+      return "Europe (GDPR) + WCAG 2.1 AA";
+    case "both":
+      return "India (DPDP Act 2023) + Europe (GDPR) + WCAG 2.1 AA";
+    default:
+      return "Global (WCAG 2.1 AA Accessibility)";
+  }
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -305,9 +329,17 @@ function buildDomainSpec(prompt: string): DomainSpec {
   };
 }
 
-export function buildArchitectureContract(prompt: string): ArchitectureContract {
+export function buildArchitectureContract(
+  prompt: string,
+  complianceProfile?: ComplianceProfile | null
+): ArchitectureContract {
   const spec = buildDomainSpec(prompt);
   const entityName = toPascal(spec.entitySingular);
+  const region = normalizeRegion(complianceProfile);
+  const hasDpdp = region === "india" || region === "both";
+  const hasGdpr = region === "europe" || region === "both";
+  const hasPrivacy = hasDpdp || hasGdpr;
+
   const entity: EntityContract = {
     name: entityName,
     fields: [
@@ -338,31 +370,77 @@ export function buildArchitectureContract(prompt: string): ArchitectureContract 
     ],
   };
 
+  const pages = [
+    `${spec.entityPlural} Workspace`,
+    `Create / Edit ${spec.entitySingular} Drawer`,
+    "Summary & Filter Bar",
+  ];
+  const entities: EntityContract[] = [entity];
+  const apiOperations: ApiOperation[] = [
+    { method: "GET", path: spec.resourcePath, purpose: `List ${spec.entityPlural.toLowerCase()} with optional ${spec.filterField.key} filter and search query` },
+    { method: "POST", path: spec.resourcePath, purpose: `Validate and insert a new ${spec.entitySingular.toLowerCase()} row in PostgreSQL` },
+    { method: "PUT", path: `${spec.resourcePath}/{item_id}`, purpose: `Update an existing ${spec.entitySingular.toLowerCase()} record` },
+    { method: "DELETE", path: `${spec.resourcePath}/{item_id}`, purpose: `Remove a ${spec.entitySingular.toLowerCase()} record by ID` },
+    { method: "GET", path: "/healthz", purpose: "Service readiness probe for local and Docker runs" },
+  ];
+  const acceptanceChecks = [
+    `Create a valid ${spec.entitySingular.toLowerCase()} and confirm it appears immediately in the list.`,
+    `Reload after an API restart and verify PostgreSQL persistence retains the ${spec.entitySingular.toLowerCase()}.`,
+    `Filter by ${spec.filterField.label.toLowerCase()} and search by ${spec.primaryField.label.toLowerCase()}.`,
+    `Update and delete a ${spec.entitySingular.toLowerCase()} record cleanly.`,
+    "Reject invalid or empty input with HTTP 422 without inserting a row.",
+    "WCAG 2.1 AA: keyboard navigation, skip link, semantic landmarks, visible labels, focus outlines, and reduced motion.",
+  ];
+  const assumptions = [
+    "Target stack is fixed to Vue.js 3 (Vite), FastAPI, and PostgreSQL.",
+    "Single-user local workspace mode; authentication can be layered later if needed.",
+    "Self-contained frontend/preview.html mirrors the Vue UI for zero-build sandboxed preview.",
+    `Active compliance target: ${regionLabel(region)}.`,
+  ];
+
+  if (hasPrivacy) {
+    pages.push("Privacy Notice & Data Rights Modal");
+    entities.push({
+      name: "ConsentRecord",
+      fields: [
+        { name: "subject_id", type: "string", required: true, validation: "1-120 chars" },
+        { name: "region", type: "string", required: true, validation: "india, europe, both" },
+        { name: "purpose", type: "string", required: true, validation: "Max 120 chars" },
+        { name: "granted", type: "boolean", required: true, validation: "Default false until explicit action" },
+        { name: "notice_version", type: "string", required: true, validation: "e.g. 1.0" },
+      ],
+    });
+    apiOperations.push(
+      { method: "GET", path: "/api/privacy/notice", purpose: "Fetch active DPDP/GDPR privacy notice and officer contacts" },
+      { method: "POST", path: "/api/privacy/consent", purpose: "Record explicit affirmative consent choice" },
+      { method: "POST", path: "/api/privacy/consent/withdraw", purpose: "Withdraw previously granted consent" },
+      { method: "GET", path: "/api/privacy/export", purpose: "Export stored records and consent log as JSON" },
+      { method: "DELETE", path: "/api/privacy/erase", purpose: "Erase personal workspace entries and revoke consent" }
+    );
+    assumptions.push(DISCLAIMER);
+  }
+  if (hasDpdp) {
+    acceptanceChecks.push(
+      "DPDP Act 2023: form consent checkbox starts unchecked, Privacy Notice cites DPBI, and Grievance Officer + Withdraw Consent are accessible."
+    );
+    assumptions.push("Placeholder Grievance Officer contact: grievance@example.com (replace before launch).");
+  }
+  if (hasGdpr) {
+    acceptanceChecks.push(
+      "GDPR: cookie banner offers equal-weight Accept All / Reject All / Manage Preferences, non-essential toggles default OFF, and export/erase controls work."
+    );
+    assumptions.push("Placeholder DPO contact: dpo@example.com (replace before launch).");
+  }
+
   return {
     title: spec.title,
     summary: spec.subtitle,
-    audience: "End users managing records through a responsive browser dashboard backed by FastAPI and PostgreSQL.",
-    pages: [`${spec.entityPlural} Workspace`, `Create / Edit ${spec.entitySingular} Drawer`, "Summary & Filter Bar"],
-    entities: [entity],
-    api_operations: [
-      { method: "GET", path: spec.resourcePath, purpose: `List ${spec.entityPlural.toLowerCase()} with optional ${spec.filterField.key} filter and search query` },
-      { method: "POST", path: spec.resourcePath, purpose: `Validate and insert a new ${spec.entitySingular.toLowerCase()} row in PostgreSQL` },
-      { method: "PUT", path: `${spec.resourcePath}/{item_id}`, purpose: `Update an existing ${spec.entitySingular.toLowerCase()} record` },
-      { method: "DELETE", path: `${spec.resourcePath}/{item_id}`, purpose: `Remove a ${spec.entitySingular.toLowerCase()} record by ID` },
-      { method: "GET", path: "/healthz", purpose: "Service readiness probe for local and Docker runs" },
-    ],
-    acceptance_checks: [
-      `Create a valid ${spec.entitySingular.toLowerCase()} and confirm it appears immediately in the list.`,
-      `Reload after an API restart and verify PostgreSQL persistence retains the ${spec.entitySingular.toLowerCase()}.`,
-      `Filter by ${spec.filterField.label.toLowerCase()} and search by ${spec.primaryField.label.toLowerCase()}.`,
-      `Update and delete a ${spec.entitySingular.toLowerCase()} record cleanly.`,
-      `Reject invalid or empty input with HTTP 422 without inserting a row.`,
-    ],
-    assumptions: [
-      "Target stack is fixed to Vue.js 3 (Vite), FastAPI, and PostgreSQL.",
-      "Single-user local workspace mode; authentication can be layered later if needed.",
-      "Self-contained frontend/preview.html mirrors the Vue UI for zero-build sandboxed preview.",
-    ],
+    audience: "End users managing records through a responsive, accessible browser dashboard backed by FastAPI and PostgreSQL.",
+    pages,
+    entities,
+    api_operations: apiOperations,
+    acceptance_checks: acceptanceChecks,
+    assumptions,
     clarifying_questions: [
       `Would you like extra fields on each ${spec.entitySingular.toLowerCase()} (such as priority badge, tags, or due date)?`,
       "Which visual direction should we use: Clean Light SaaS, Warm Editorial, Deep Slate Dark, or Emerald Studio?",
@@ -371,7 +449,15 @@ export function buildArchitectureContract(prompt: string): ArchitectureContract 
   };
 }
 
-function generatePreviewHtml(spec: DomainSpec): string {
+function generatePreviewHtml(
+  spec: DomainSpec,
+  complianceProfile?: ComplianceProfile | null
+): string {
+  const region = normalizeRegion(complianceProfile);
+  const hasDpdp = region === "india" || region === "both";
+  const hasGdpr = region === "europe" || region === "both";
+  const hasPrivacy = hasDpdp || hasGdpr;
+
   const safeTitle = escapeHtml(spec.title);
   const safeSubtitle = escapeHtml(spec.subtitle);
   const safeEntity = escapeHtml(spec.entitySingular);
@@ -381,7 +467,106 @@ function generatePreviewHtml(spec: DomainSpec): string {
   const safeSecondaryLabel = escapeHtml(spec.secondaryField.label);
   const safeFilterLabel = escapeHtml(spec.filterField.label);
   const safeNoteLabel = escapeHtml(spec.noteField.label);
-  const specJson = escapeJsonForScript(spec);
+  const safeRegionLabel = escapeHtml(regionLabel(region));
+  const safeDisclaimer = escapeHtml(DISCLAIMER);
+  const specJson = escapeJsonForScript({ ...spec, region });
+
+  const dpdpConsentHtml = hasDpdp
+    ? `<div class="consent-box">
+        <label class="consent-row" for="dpdp-consent">
+          <input id="dpdp-consent" name="dpdp-consent" type="checkbox" required>
+          <span>I give free, specific, and informed consent to store this entry in this demo workspace. <button type="button" class="link-btn" id="open-privacy-inline">Read Privacy Notice</button></span>
+        </label>
+      </div>`
+    : "";
+
+  const gdprBannerHtml = hasGdpr
+    ? `<aside class="cookie-banner" id="gdpr-banner" role="region" aria-label="Cookie and privacy consent">
+        <div class="cookie-copy">
+          <strong>Privacy &amp; Cookie Preferences (GDPR)</strong>
+          <span>Essential local storage keeps this demo working. Non-essential categories stay OFF unless you opt in.</span>
+        </div>
+        <div class="cookie-actions">
+          <button type="button" class="btn-consent" id="gdpr-reject">Reject All</button>
+          <button type="button" class="btn-consent" id="gdpr-manage">Manage Preferences</button>
+          <button type="button" class="btn-consent" id="gdpr-accept">Accept All</button>
+        </div>
+      </aside>`
+    : "";
+
+  const footerButtons: string[] = [
+    '<button type="button" class="link-btn" id="open-privacy-footer">Privacy Notice</button>',
+  ];
+  if (hasDpdp) {
+    footerButtons.push('<button type="button" class="link-btn" id="withdraw-consent-btn">Withdraw Consent</button>');
+    footerButtons.push('<button type="button" class="link-btn" id="open-grievance-btn">Grievance Officer</button>');
+  }
+  if (hasGdpr) {
+    footerButtons.push('<button type="button" class="link-btn" id="open-cookie-btn">Cookie Settings</button>');
+    footerButtons.push('<button type="button" class="link-btn" id="export-data-btn">Export Data (JSON)</button>');
+  }
+  if (hasPrivacy) {
+    footerButtons.push('<button type="button" class="link-btn danger-link" id="erase-data-btn">Erase All Data</button>');
+  }
+
+  const dpdpNoticeItems = hasDpdp
+    ? `<li><strong>DPDP Act 2023 (India):</strong> Consent is free, specific, informed, and withdrawable anytime via Withdraw Consent.</li>
+       <li><strong>Complaint Path:</strong> Unresolved issues may be escalated to the Data Protection Board of India (DPBI).</li>
+       <li><strong>Language &amp; Minors:</strong> Notice supports English and regional Eighth Schedule language translation; users under 18 require verifiable parental consent.</li>
+       <li><strong>Grievance Officer (placeholder):</strong> grievance@example.com — use the Grievance Officer drawer for redressal requests.</li>
+       <li><strong>Data Principal Rights:</strong> View summary, correct/edit, erase/delete, and designate a nominee.</li>`
+    : "";
+
+  const gdprNoticeItems = hasGdpr
+    ? `<li><strong>GDPR (Europe):</strong> Lawful basis is explicit Consent (optional analytics/preferences) and Contract/Legitimate Interest (essential workspace state).</li>
+       <li><strong>Recipients &amp; Transfers:</strong> Demo data remains in-browser with no third-party transfers.</li>
+       <li><strong>Retention Period:</strong> Demo records are retained only for the active browser session (default production policy: 90 days unless erased earlier).</li>
+       <li><strong>DPO Contact (placeholder):</strong> dpo@example.com (30-day response SLA for access, export, or erasure).</li>
+       <li><strong>Data Subject Rights:</strong> Export Data (JSON), Withdraw Consent via Cookie Settings, and Erase All Data anytime.</li>`
+    : "";
+
+  const globalNoticeItems = !hasPrivacy
+    ? `<li>This workspace uses local browser state only for demonstration and enforces WCAG 2.1 AA accessibility defaults.</li>
+       <li>Select India (DPDP) or Europe (GDPR) in Site Studio to enable regional consent, grievance, and erasure controls.</li>`
+    : "";
+
+  const grievanceModalHtml = hasDpdp
+    ? `<div class="modal-backdrop" id="grievance-backdrop" role="dialog" aria-modal="true" aria-labelledby="grievance-title">
+        <form class="modal" id="grievance-form">
+          <h2 id="grievance-title">Grievance Officer Redressal</h2>
+          <p class="meta">Placeholder contact: <strong>grievance@example.com</strong> · Response SLA target: 7 business days. If unresolved, you may complain to the Data Protection Board of India (DPBI).</p>
+          <div class="field">
+            <label for="g-email">Your contact email</label>
+            <input id="g-email" type="email" required placeholder="you@example.com">
+          </div>
+          <div class="field">
+            <label for="g-msg">Grievance or data rights request (edit, erase, nominee)</label>
+            <textarea id="g-msg" rows="3" required placeholder="Describe your request..."></textarea>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" id="close-grievance">Close</button>
+            <button type="submit" class="btn-primary">Submit locally</button>
+          </div>
+        </form>
+      </div>`
+    : "";
+
+  const cookieModalHtml = hasGdpr
+    ? `<div class="modal-backdrop" id="cookie-backdrop" role="dialog" aria-modal="true" aria-labelledby="cookie-title">
+        <div class="modal">
+          <h2 id="cookie-title">Cookie &amp; Privacy Settings</h2>
+          <p class="meta">Non-essential categories are OFF by default. Update your preferences anytime.</p>
+          <label class="consent-row" for="ck-essential"><input id="ck-essential" type="checkbox" checked disabled><span><strong>Strictly Necessary</strong> — Always active for core workspace state.</span></label>
+          <label class="consent-row" for="ck-prefs"><input id="ck-prefs" type="checkbox"><span><strong>Preferences</strong> — Remember filter and display settings.</span></label>
+          <label class="consent-row" for="ck-analytics"><input id="ck-analytics" type="checkbox"><span><strong>Analytics</strong> — Local usage summaries (no third-party tracking).</span></label>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" id="cookie-reject-all">Reject All</button>
+            <button type="button" class="btn-secondary" id="cookie-save">Save Choices</button>
+            <button type="button" class="btn-secondary" id="cookie-accept-all">Accept All</button>
+          </div>
+        </div>
+      </div>`
+    : "";
 
   return `<!doctype html>
 <html lang="en">
@@ -408,8 +593,12 @@ function generatePreviewHtml(spec: DomainSpec): string {
       background: var(--bg);
     }
     * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; min-height: 100vh; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
     button, input, select, textarea { font: inherit; color: inherit; }
+    .skip-link { position: absolute; left: -9999px; top: 0; background: var(--accent); color: #fff; padding: 10px 14px; border-radius: 6px; z-index: 200; font-weight: 600; text-decoration: none; }
+    .skip-link:focus { left: 12px; top: 12px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
     .topbar {
       background: var(--surface);
       border-bottom: 1px solid var(--border);
@@ -467,7 +656,11 @@ function generatePreviewHtml(spec: DomainSpec): string {
       cursor: pointer;
     }
     .btn-danger:hover { background: var(--danger-soft); }
-    .container { max-width: 1180px; margin: 0 auto; padding: 36px 24px 64px; }
+    .btn-consent { background: var(--surface); color: var(--text); border: 1px solid #9aa4b2; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; min-width: 126px; }
+    .btn-consent:hover { background: var(--surface-alt); }
+    .link-btn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; text-decoration: underline; cursor: pointer; }
+    .danger-link { color: var(--danger); }
+    .container { flex: 1 0 auto; width: 100%; max-width: 1180px; margin: 0 auto; padding: 36px 24px 64px; }
     .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 28px; flex-wrap: wrap; }
     .hero h1 { margin: 0 0 8px; font-size: clamp(28px, 3.6vw, 40px); line-height: 1.12; letter-spacing: -0.03em; }
     .hero p { margin: 0; color: var(--muted); max-width: 62ch; font-size: 15px; }
@@ -638,6 +831,20 @@ function generatePreviewHtml(spec: DomainSpec): string {
       z-index: 60;
     }
     .toast.show { opacity: 1; transform: translateY(0); }
+    .consent-box { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+    .consent-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--text); cursor: pointer; margin-bottom: 8px; }
+    .consent-row input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; flex-shrink: 0; }
+    .site-footer { background: var(--surface); border-top: 1px solid var(--border); padding: 18px 24px; font-size: 12.5px; color: var(--muted); }
+    .footer-inner { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+    .footer-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+    .cookie-banner { position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 1120px; margin: 0 auto; background: var(--surface); border: 1px solid #9aa4b2; border-radius: 12px; padding: 14px 18px; box-shadow: 0 16px 40px rgba(15,23,42,0.18); display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; z-index: 70; }
+    .cookie-banner[hidden] { display: none; }
+    .cookie-copy { display: grid; gap: 2px; font-size: 13px; max-width: 560px; }
+    .cookie-copy span { color: var(--muted); font-size: 12.5px; }
+    .cookie-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .notice-list { margin: 12px 0; padding-left: 18px; display: grid; gap: 8px; font-size: 13px; color: var(--text); }
+    .disclaimer { font-size: 12px; color: var(--muted); background: var(--surface-alt); border-left: 3px solid var(--accent); padding: 8px 10px; margin: 10px 0 0; }
     @media (max-width: 720px) {
       .metrics { grid-template-columns: 1fr; }
       .nav-links { display: none; }
@@ -645,9 +852,13 @@ function generatePreviewHtml(spec: DomainSpec): string {
       .container { padding: 24px 16px 48px; }
       .search-input { width: 100%; }
     }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+    }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">${safeTitle}</div>
@@ -660,7 +871,7 @@ function generatePreviewHtml(spec: DomainSpec): string {
     </div>
   </header>
 
-  <main class="container">
+  <main class="container" id="main-content" tabindex="-1">
     <section class="hero">
       <div>
         <h1>${safeTitle}</h1>
@@ -686,11 +897,25 @@ function generatePreviewHtml(spec: DomainSpec): string {
 
     <section class="toolbar" aria-label="Filters">
       <div class="segmented" id="filter-bar"></div>
+      <label class="sr-only" for="search-input">Search ${safePlural.toLowerCase()}</label>
       <input type="search" class="search-input" id="search-input" placeholder="Search ${safePlural.toLowerCase()}...">
     </section>
 
     <section id="content-area"></section>
   </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-top">
+        <span><strong>${safeTitle}</strong> · ${safeRegionLabel}</span>
+        <span id="consent-status">Consent status: active demo session</span>
+      </div>
+      <div class="footer-links">${footerButtons.join(" ")}</div>
+      <p style="margin:0;color:var(--muted)">${safeDisclaimer}</p>
+    </div>
+  </footer>
+
+  ${gdprBannerHtml}
 
   <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <form class="modal" id="item-form">
@@ -711,13 +936,35 @@ function generatePreviewHtml(spec: DomainSpec): string {
         <label for="f-note">${safeNoteLabel}</label>
         <textarea id="f-note" rows="2" placeholder="${escapeHtml(spec.noteField.placeholder)}"></textarea>
       </div>
-      <p class="error-text" id="form-error"></p>
+      ${dpdpConsentHtml}
+      <p class="error-text" id="form-error" role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="btn-secondary" id="close-modal">Cancel</button>
         <button type="submit" class="btn-primary" id="save-btn">Save ${safeEntity}</button>
       </div>
     </form>
   </div>
+
+  <div class="modal-backdrop" id="privacy-backdrop" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+    <div class="modal">
+      <h2 id="privacy-title">Privacy Notice</h2>
+      <p style="margin:0;color:var(--muted);font-size:13px">Compliance profile: <strong>${safeRegionLabel}</strong></p>
+      <ul class="notice-list">
+        <li><strong>Purpose:</strong> Display and manage workspace entries inside this sandboxed demo preview.</li>
+        <li><strong>Data stored:</strong> Only the fields you enter (title, value, status/category, note) and your consent choice.</li>
+        ${dpdpNoticeItems}
+        ${gdprNoticeItems}
+        ${globalNoticeItems}
+      </ul>
+      <p class="disclaimer">${safeDisclaimer}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="close-privacy">Close</button>
+      </div>
+    </div>
+  </div>
+
+  ${grievanceModalHtml}
+  ${cookieModalHtml}
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -730,8 +977,15 @@ function generatePreviewHtml(spec: DomainSpec): string {
       let searchQuery = "";
       let activeView = "cards";
       let editingId = null;
+      let lastFocus = null;
+      let consentState = { decided: false, necessary: true, preferences: false, analytics: false, dpdpGranted: false };
 
       const contentArea = document.getElementById("content-area");
+      const privacyBackdrop = document.getElementById("privacy-backdrop");
+      const grievanceBackdrop = document.getElementById("grievance-backdrop");
+      const cookieBackdrop = document.getElementById("cookie-backdrop");
+      const gdprBanner = document.getElementById("gdpr-banner");
+      const consentStatus = document.getElementById("consent-status");
       const filterBar = document.getElementById("filter-bar");
       const searchInput = document.getElementById("search-input");
       const metricCount = document.getElementById("metric-count");
@@ -831,13 +1085,40 @@ function generatePreviewHtml(spec: DomainSpec): string {
           fFilter.value = SPEC.filterField.options[0];
           fNote.value = "";
         }
+        const consentBox = document.getElementById("dpdp-consent");
+        if (consentBox) consentBox.checked = false;
+        fPrimary.setAttribute("aria-invalid", "false");
+        lastFocus = document.activeElement;
         modalBackdrop.classList.add("open");
         fPrimary.focus();
       }
 
       function closeModal() {
         modalBackdrop.classList.remove("open");
+        if (lastFocus && typeof lastFocus.focus === "function") lastFocus.focus();
       }
+
+      function openDialog(el, focusEl) {
+        if (!el) return;
+        lastFocus = document.activeElement;
+        el.classList.add("open");
+        if (focusEl) focusEl.focus();
+      }
+      function closeDialog(el) {
+        if (!el) return;
+        el.classList.remove("open");
+        if (lastFocus && typeof lastFocus.focus === "function") lastFocus.focus();
+      }
+      function updateConsentStatus(text) {
+        if (consentStatus) consentStatus.textContent = "Consent status: " + text;
+      }
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        if (modalBackdrop.classList.contains("open")) closeModal();
+        [privacyBackdrop, grievanceBackdrop, cookieBackdrop].forEach((d) => {
+          if (d && d.classList.contains("open")) closeDialog(d);
+        });
+      });
 
       function removeItem(id) {
         items = items.filter((it) => it.id !== id);
@@ -1023,7 +1304,9 @@ function generatePreviewHtml(spec: DomainSpec): string {
         const primaryVal = fPrimary.value.trim();
         const secondaryVal = fSecondary.value.trim();
         if (primaryVal.length < 2) {
+          fPrimary.setAttribute("aria-invalid", "true");
           formError.textContent = SPEC.primaryField.label + " must be at least 2 characters.";
+          fPrimary.focus();
           return;
         }
         const numericVal = Number(secondaryVal);
@@ -1031,6 +1314,17 @@ function generatePreviewHtml(spec: DomainSpec): string {
           formError.textContent = SPEC.secondaryField.label + " must be a non-negative number.";
           return;
         }
+        const consentBox = document.getElementById("dpdp-consent");
+        if (consentBox && !consentBox.checked) {
+          formError.textContent = "Please confirm explicit consent before saving (DPDP Act 2023).";
+          consentBox.focus();
+          return;
+        }
+        if (consentBox && consentBox.checked) {
+          consentState.dpdpGranted = true;
+          updateConsentStatus("explicit DPDP consent recorded");
+        }
+        fPrimary.setAttribute("aria-invalid", "false");
         const payload = {
           [SPEC.primaryField.key]: primaryVal,
           [SPEC.secondaryField.key]: SPEC.secondaryField.type === "number" ? numericVal : secondaryVal,
@@ -1063,6 +1357,95 @@ function generatePreviewHtml(spec: DomainSpec): string {
         showToast("CSV downloaded");
       });
 
+      const openPrivacyFooter = document.getElementById("open-privacy-footer");
+      if (openPrivacyFooter) openPrivacyFooter.addEventListener("click", () => openDialog(privacyBackdrop, document.getElementById("close-privacy")));
+      const openPrivacyInline = document.getElementById("open-privacy-inline");
+      if (openPrivacyInline) openPrivacyInline.addEventListener("click", () => openDialog(privacyBackdrop, document.getElementById("close-privacy")));
+      const closePrivacyBtn = document.getElementById("close-privacy");
+      if (closePrivacyBtn) closePrivacyBtn.addEventListener("click", () => closeDialog(privacyBackdrop));
+
+      const withdrawBtn = document.getElementById("withdraw-consent-btn");
+      if (withdrawBtn) {
+        withdrawBtn.addEventListener("click", () => {
+          consentState.dpdpGranted = false;
+          consentState.preferences = false;
+          consentState.analytics = false;
+          updateConsentStatus("consent withdrawn");
+          showToast("Consent withdrawn");
+        });
+      }
+      const openGrievanceBtn = document.getElementById("open-grievance-btn");
+      if (openGrievanceBtn) openGrievanceBtn.addEventListener("click", () => openDialog(grievanceBackdrop, document.getElementById("g-email")));
+      const closeGrievanceBtn = document.getElementById("close-grievance");
+      if (closeGrievanceBtn) closeGrievanceBtn.addEventListener("click", () => closeDialog(grievanceBackdrop));
+      const grievanceForm = document.getElementById("grievance-form");
+      if (grievanceForm) {
+        grievanceForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          closeDialog(grievanceBackdrop);
+          grievanceForm.reset();
+          showToast("Grievance logged locally (grievance@example.com in production)");
+        });
+      }
+
+      function applyGdpr(prefs, analytics, label) {
+        consentState = { ...consentState, decided: true, preferences: prefs, analytics };
+        if (gdprBanner) gdprBanner.hidden = true;
+        const ckP = document.getElementById("ck-prefs");
+        const ckA = document.getElementById("ck-analytics");
+        if (ckP) ckP.checked = prefs;
+        if (ckA) ckA.checked = analytics;
+        updateConsentStatus(label);
+        showToast("Saved: " + label);
+      }
+      const gAccept = document.getElementById("gdpr-accept");
+      if (gAccept) gAccept.addEventListener("click", () => applyGdpr(true, true, "all categories accepted"));
+      const gReject = document.getElementById("gdpr-reject");
+      if (gReject) gReject.addEventListener("click", () => applyGdpr(false, false, "essential only"));
+      const gManage = document.getElementById("gdpr-manage");
+      if (gManage) gManage.addEventListener("click", () => openDialog(cookieBackdrop, document.getElementById("ck-prefs")));
+      const openCookieBtn = document.getElementById("open-cookie-btn");
+      if (openCookieBtn) openCookieBtn.addEventListener("click", () => openDialog(cookieBackdrop, document.getElementById("ck-prefs")));
+      const ckRejectAll = document.getElementById("cookie-reject-all");
+      if (ckRejectAll) ckRejectAll.addEventListener("click", () => { applyGdpr(false, false, "essential only"); closeDialog(cookieBackdrop); });
+      const ckAcceptAll = document.getElementById("cookie-accept-all");
+      if (ckAcceptAll) ckAcceptAll.addEventListener("click", () => { applyGdpr(true, true, "all categories accepted"); closeDialog(cookieBackdrop); });
+      const ckSave = document.getElementById("cookie-save");
+      if (ckSave) {
+        ckSave.addEventListener("click", () => {
+          const p = Boolean(document.getElementById("ck-prefs").checked);
+          const a = Boolean(document.getElementById("ck-analytics").checked);
+          applyGdpr(p, a, p || a ? "custom preferences saved" : "essential only");
+          closeDialog(cookieBackdrop);
+        });
+      }
+
+      const exportDataBtn = document.getElementById("export-data-btn");
+      if (exportDataBtn) {
+        exportDataBtn.addEventListener("click", () => {
+          const payload = JSON.stringify({ exported_at: new Date().toISOString(), region: SPEC.region, consent: consentState, records: items }, null, 2);
+          const blob = new Blob([payload], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "my-data-export.json";
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast("Data exported as JSON");
+        });
+      }
+      const eraseDataBtn = document.getElementById("erase-data-btn");
+      if (eraseDataBtn) {
+        eraseDataBtn.addEventListener("click", () => {
+          items = [];
+          consentState = { decided: false, necessary: true, preferences: false, analytics: false, dpdpGranted: false };
+          updateConsentStatus("all data erased and consent revoked");
+          if (gdprBanner) gdprBanner.hidden = false;
+          render();
+          showToast("All workspace data erased");
+        });
+      }
+
       render();
     })();
   </script>
@@ -1071,8 +1454,17 @@ function generatePreviewHtml(spec: DomainSpec): string {
 `;
 }
 
-export function buildCandidateBundle(prompt: string, contract?: ArchitectureContract): CodeBundle {
+export function buildCandidateBundle(
+  prompt: string,
+  contract?: ArchitectureContract,
+  complianceProfile?: ComplianceProfile | null
+): CodeBundle {
   const spec = buildDomainSpec(prompt);
+  const region = normalizeRegion(complianceProfile);
+  const hasDpdp = region === "india" || region === "both";
+  const hasGdpr = region === "europe" || region === "both";
+  const hasPrivacy = hasDpdp || hasGdpr;
+
   const entityName = toPascal(spec.entitySingular);
   const tableName = toSnake(spec.entityPlural);
   const primaryCol = toSnake(spec.primaryField.key);
@@ -1217,7 +1609,8 @@ onMounted(fetchItems);
 </script>
 
 <template>
-  <main class="shell">
+  <div class="shell">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <header class="header">
       <div>
         <h1>${displayTitle}</h1>
@@ -1225,52 +1618,77 @@ onMounted(fetchItems);
       </div>
     </header>
 
-    <section class="controls">
-      <div class="filters">
-        <button
-          v-for="opt in ['All', ...FILTERS]"
-          :key="opt"
-          :class="{ active: activeFilter === opt }"
-          @click="activeFilter = opt"
-        >
-          {{ opt }}
-        </button>
-      </div>
-      <input v-model="searchQuery" type="search" placeholder="Search..." />
-    </section>
-
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="loading" class="muted">Loading records...</p>
-    <p v-else-if="!filteredItems.length" class="muted">No records match the current filter.</p>
-
-    <section v-else class="grid">
-      <article v-for="item in filteredItems" :key="item.id" class="card">
-        <div class="meta">{{ item.${filterCol} }}</div>
-        <h2>{{ item.${primaryCol} }}</h2>
-        <p>{{ item.${noteCol} }}</p>
-        <div class="footer">
-          <strong>{{ item.${secondaryCol} }}</strong>
-          <button class="danger" @click="deleteItem(item.id)">Delete</button>
+    <main id="main-content" tabindex="-1">
+      <section class="controls">
+        <div class="filters" role="group" aria-label="Filter by ${spec.filterField.label}">
+          <button
+            v-for="opt in ['All', ...FILTERS]"
+            :key="opt"
+            type="button"
+            :aria-pressed="activeFilter === opt"
+            :class="{ active: activeFilter === opt }"
+            @click="activeFilter = opt"
+          >
+            {{ opt }}
+          </button>
         </div>
-      </article>
-    </section>
+        <label class="sr-only" for="vue-search">Search records</label>
+        <input id="vue-search" v-model="searchQuery" type="search" placeholder="Search..." />
+      </section>
 
-    <form class="form" @submit.prevent="submitForm">
-      <h3>{{ editingId ? "Edit" : "Add" }} ${spec.entitySingular}</h3>
-      <input v-model="form.${primaryCol}" required placeholder="${spec.primaryField.placeholder}" />
-      <input v-model.number="form.${secondaryCol}" type="number" step="any" min="0" required />
-      <select v-model="form.${filterCol}">
-        <option v-for="opt in FILTERS" :key="opt" :value="opt">{{ opt }}</option>
-      </select>
-      <textarea v-model="form.${noteCol}" rows="2" placeholder="${spec.noteField.placeholder}"></textarea>
-      <p v-if="formError" class="error">{{ formError }}</p>
-      <button type="submit">Save ${spec.entitySingular}</button>
-    </form>
-  </main>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-else-if="loading" class="muted" role="status" aria-live="polite">Loading records...</p>
+      <p v-else-if="!filteredItems.length" class="muted" role="status" aria-live="polite">No records match the current filter.</p>
+
+      <section v-else class="grid" aria-label="${spec.entityPlural}">
+        <article v-for="item in filteredItems" :key="item.id" class="card">
+          <div class="meta">{{ item.${filterCol} }}</div>
+          <h2>{{ item.${primaryCol} }}</h2>
+          <p>{{ item.${noteCol} }}</p>
+          <div class="footer">
+            <strong>{{ item.${secondaryCol} }}</strong>
+            <button type="button" class="danger" @click="deleteItem(item.id)">Delete</button>
+          </div>
+        </article>
+      </section>
+
+      <form class="form" @submit.prevent="submitForm">
+        <h3>{{ editingId ? "Edit" : "Add" }} ${spec.entitySingular}</h3>
+        <label class="field">
+          <span>${spec.primaryField.label}</span>
+          <input v-model="form.${primaryCol}" required placeholder="${spec.primaryField.placeholder}" />
+        </label>
+        <label class="field">
+          <span>${spec.secondaryField.label}</span>
+          <input v-model.number="form.${secondaryCol}" type="number" step="any" min="0" required />
+        </label>
+        <label class="field">
+          <span>${spec.filterField.label}</span>
+          <select v-model="form.${filterCol}">
+            <option v-for="opt in FILTERS" :key="opt" :value="opt">{{ opt }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>${spec.noteField.label}</span>
+          <textarea v-model="form.${noteCol}" rows="2" placeholder="${spec.noteField.placeholder}"></textarea>
+        </label>
+        <p v-if="formError" class="error" role="alert">{{ formError }}</p>
+        <button type="submit">Save ${spec.entitySingular}</button>
+      </form>
+    </main>
+
+    <footer class="site-footer">
+      <p class="muted">${regionLabel(region)} · ${DISCLAIMER}</p>
+    </footer>
+  </div>
 </template>
 
 <style scoped>
 .shell { max-width: 1120px; margin: 0 auto; padding: 32px 24px; font-family: system-ui, sans-serif; color: ${spec.theme.text}; }
+.skip-link { position: absolute; left: -9999px; top: 0; background: ${spec.theme.accent}; color: #fff; padding: 8px 12px; border-radius: 6px; }
+.skip-link:focus { left: 16px; top: 16px; z-index: 20; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+:focus-visible { outline: 3px solid ${spec.theme.accent}; outline-offset: 2px; }
 .header h1 { margin: 0 0 8px; font-size: 32px; }
 .header p { margin: 0 0 24px; color: ${spec.theme.muted}; }
 .controls { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
@@ -1282,11 +1700,16 @@ onMounted(fetchItems);
 .meta { font-size: 12px; color: ${spec.theme.muted}; }
 .footer { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
 .form { display: grid; gap: 10px; max-width: 480px; border: 1px solid ${spec.theme.border}; border-radius: 10px; padding: 18px; background: ${spec.theme.surface}; }
+.field { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; }
 .form input, .form select, .form textarea { padding: 9px 11px; border: 1px solid ${spec.theme.border}; border-radius: 6px; }
 .form button { background: ${spec.theme.accent}; color: ${spec.theme.accentText}; border: 0; border-radius: 6px; padding: 10px 14px; font-weight: 600; cursor: pointer; }
 .danger { color: #b42318; background: none; border: 0; cursor: pointer; font-weight: 600; }
 .error { color: #b42318; font-size: 13px; }
 .muted { color: ${spec.theme.muted}; }
+.site-footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid ${spec.theme.border}; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
 </style>
 `;
 
@@ -1328,7 +1751,23 @@ class ${entityName}Update(${entityName}Base):
 class ${entityName}Out(${entityName}Base):
     model_config = ConfigDict(from_attributes=True)
     id: int
-`;
+${
+  hasPrivacy
+    ? `
+
+class ConsentInput(BaseModel):
+    subject_id: str = Field(default="demo-user", min_length=1, max_length=120)
+    purpose: str = Field(default="workspace_storage", min_length=2, max_length=120)
+    granted: bool
+    notice_version: str = Field(default="1.0", min_length=1, max_length=32)
+
+
+class ConsentWithdrawInput(BaseModel):
+    subject_id: str = Field(default="demo-user", min_length=1, max_length=120)
+    purpose: str = Field(default="workspace_storage", min_length=2, max_length=120)
+`
+    : ""
+}`;
 
   const backendMain = `from __future__ import annotations
 
@@ -1338,10 +1777,12 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import Column, Float, Integer, String, create_engine, select
+from sqlalchemy import Boolean, Column, Float, Integer, String, create_engine, delete, select
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.schemas import ${entityName}Create, ${entityName}Out, ${entityName}Update
+from app.schemas import ${entityName}Create, ${entityName}Out, ${entityName}Update${
+    hasPrivacy ? ", ConsentInput, ConsentWithdrawInput" : ""
+  }
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
@@ -1364,6 +1805,17 @@ class ${entityName}Row(Base):
     ${secondaryCol} = Column(Float, nullable=False, default=0.0)
     ${filterCol} = Column(String(60), nullable=False, index=True)
     ${noteCol} = Column(String(500), nullable=False, default="")
+
+
+class ConsentRecordRow(Base):
+    __tablename__ = "consent_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    subject_id = Column(String(120), nullable=False, index=True)
+    region = Column(String(32), nullable=False, default="${region}")
+    purpose = Column(String(120), nullable=False)
+    granted = Column(Boolean, nullable=False, default=False)
+    notice_version = Column(String(32), nullable=False, default="1.0")
 
 
 @asynccontextmanager
@@ -1433,7 +1885,81 @@ def delete_item(item_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="${entityName} not found")
     db.delete(row)
     db.commit()
-`;
+${
+  hasPrivacy
+    ? `
+
+@app.get("/api/privacy/notice")
+def privacy_notice() -> dict[str, object]:
+    return {
+        "region": "${region}",
+        "notice_version": "1.0",
+        "disclaimer": "${DISCLAIMER}",
+        "contacts": {
+            "grievance_officer": "grievance@example.com",
+            "dpo": "dpo@example.com",
+        },
+        "retention": "90 days (demo policy — customize before production)",
+    }
+
+
+@app.post("/api/privacy/consent", status_code=201)
+def record_consent(payload: ConsentInput, db: Session = Depends(get_db)) -> dict[str, object]:
+    row = ConsentRecordRow(
+        subject_id=payload.subject_id,
+        region="${region}",
+        purpose=payload.purpose,
+        granted=payload.granted,
+        notice_version=payload.notice_version,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "granted": row.granted, "purpose": row.purpose}
+
+
+@app.post("/api/privacy/consent/withdraw")
+def withdraw_consent(payload: ConsentWithdrawInput, db: Session = Depends(get_db)) -> dict[str, object]:
+    row = ConsentRecordRow(
+        subject_id=payload.subject_id,
+        region="${region}",
+        purpose=payload.purpose,
+        granted=False,
+        notice_version="1.0",
+    )
+    db.add(row)
+    db.commit()
+    return {"subject_id": payload.subject_id, "purpose": payload.purpose, "granted": False}
+
+
+@app.get("/api/privacy/export")
+def export_privacy_data(db: Session = Depends(get_db)) -> dict[str, object]:
+    records = [
+        {
+            "id": r.id,
+            "${primaryCol}": r.${primaryCol},
+            "${secondaryCol}": r.${secondaryCol},
+            "${filterCol}": r.${filterCol},
+            "${noteCol}": r.${noteCol},
+        }
+        for r in db.scalars(select(${entityName}Row).order_by(${entityName}Row.id.desc())).all()
+    ]
+    consents = [
+        {"id": c.id, "subject_id": c.subject_id, "purpose": c.purpose, "granted": c.granted}
+        for c in db.scalars(select(ConsentRecordRow).order_by(ConsentRecordRow.id.desc())).all()
+    ]
+    return {"region": "${region}", "records": records, "consents": consents}
+
+
+@app.delete("/api/privacy/erase")
+def erase_privacy_data(db: Session = Depends(get_db)) -> dict[str, str]:
+    db.execute(delete(${entityName}Row))
+    db.execute(delete(ConsentRecordRow))
+    db.commit()
+    return {"status": "erased"}
+`
+    : ""
+}`;
 
   const migrationsReadme = `# PostgreSQL Schema & Migrations
 
@@ -1526,6 +2052,7 @@ ${displaySummary}
 - **Live Preview**: Zero-build interactive preview (\`frontend/preview.html\`)
 - **Backend**: FastAPI + Pydantic v2 + SQLAlchemy (\`backend/\`)
 - **Database**: PostgreSQL (\`backend/migrations/README.md\`)
+- **Compliance & Accessibility**: ${regionLabel(region)}
 
 ## Quick Start (Local)
 1. Start PostgreSQL and export \`DATABASE_URL\`.
@@ -1544,18 +2071,19 @@ ${displaySummary}
    npm run dev
    \`\`\`
 
+> ${DISCLAIMER}
 > Note: This bundle passed static verification only. Run it inside an isolated container with Playwright/pytest before deploying to production.
 `;
 
   return {
-    summary: `Generated ${displayTitle} (${spec.kind}) Vue.js + FastAPI + PostgreSQL candidate with interactive preview.html.`,
+    summary: `Generated ${displayTitle} (${spec.kind}, ${regionLabel(region)}) Vue.js + FastAPI + PostgreSQL candidate with interactive preview.html.`,
     files: [
       { path: "frontend/package.json", operation: "upsert", content: packageJson },
       { path: "frontend/index.html", operation: "upsert", content: indexHtml },
       { path: "frontend/vite.config.js", operation: "upsert", content: viteConfig },
       { path: "frontend/src/main.js", operation: "upsert", content: mainJs },
       { path: "frontend/src/App.vue", operation: "upsert", content: appVue },
-      { path: "frontend/preview.html", operation: "upsert", content: generatePreviewHtml(spec) },
+      { path: "frontend/preview.html", operation: "upsert", content: generatePreviewHtml(spec, complianceProfile) },
       { path: "backend/requirements.txt", operation: "upsert", content: backendRequirements },
       { path: "backend/app/main.py", operation: "upsert", content: backendMain },
       { path: "backend/app/schemas.py", operation: "upsert", content: backendSchemas },

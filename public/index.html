@@ -47,6 +47,17 @@
               required
               placeholder="Build a product catalog where users can add products with name and price, then filter by category."
             ></textarea>
+            <div class="region-row">
+              <label for="region-select" class="region-label">Compliance region</label>
+              <select id="region-select" class="region-select" aria-describedby="region-always-on">
+                <option value="auto">Auto-detect (from prompt)</option>
+                <option value="india">India (DPDP Act 2023)</option>
+                <option value="europe">Europe (GDPR)</option>
+                <option value="both">India + Europe (Both)</option>
+                <option value="global">Global (WCAG only)</option>
+              </select>
+            </div>
+            <div class="region-note" id="region-always-on">Always on: WCAG 2.1 AA accessibility checks</div>
             <div class="composer-footer">
               <span class="meta-text">Vue 3 · FastAPI · PostgreSQL</span>
               <div class="composer-buttons">
@@ -257,6 +268,7 @@
         <div class="info-strip" id="runtime-summary"></div>
         <div class="agents-grid" id="agents-grid"></div>
         <div class="allowlist-panel" id="allowlist-panel"></div>
+        <section class="compliance-packs-section" id="compliance-packs-panel" aria-label="Compliance and accessibility policy packs"></section>
       </div>
     </section>
 

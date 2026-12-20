@@ -17,8 +17,11 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app import prompts
+from app.checkpoints import BatchCheckpointStore
+from app.compliance import get_policy_pack_catalog, resolve_compliance_profile
 from app.graph import build_graph, resume_graph
-from app.model import ModelServiceError, create_model
+from app.llm_router import create_router
+from app.model import ModelServiceError
 from app.policy import (
     ALLOWED_NPM_DEPENDENCIES,
     ALLOWED_PYTHON_DEPENDENCIES,
@@ -178,17 +181,21 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
         config.state_dir.mkdir(parents=True, exist_ok=True)
+        config.checkpoints_dir.mkdir(parents=True, exist_ok=True)
         config.validate()
         active_store = store or RunStore(config.database_path)
-        active_model = model or create_model(config)
+        active_checkpoints = BatchCheckpointStore(config.checkpoints_dir)
+        active_model = create_router(config, local_model=model) if model is None or not hasattr(model, "invoke_gemini_with_resilience") else model
         runtime["store"] = active_store
         runtime["model"] = active_model
+        runtime["checkpoint_store"] = active_checkpoints
         async with AsyncSqliteSaver.from_conn_string(str(config.checkpoint_path)) as checkpointer:
             runtime["graph"] = build_graph(
                 active_model,
                 progress,
                 config.max_repairs,
                 checkpointer,
+                checkpoint_store=active_checkpoints,
             )
             for recoverable in active_store.recoverable_runs():
                 run_id = recoverable["run_id"]
@@ -205,8 +212,8 @@ def create_app(
 
     application = FastAPI(
         title="Site Studio Agent Orchestrator",
-        version="0.2.0",
-        description="Enterprise six-agent orchestration for Vue.js 3 + FastAPI + PostgreSQL prototypes.",
+        version="0.3.0",
+        description="Hybrid local-Ollama + Gemini free-tier six-agent orchestration for Vue.js 3 (TS) + FastAPI + PostgreSQL.",
         lifespan=lifespan,
     )
     application.state.runtime = runtime
@@ -222,7 +229,10 @@ def create_app(
             "status": "ok",
             "stack": SUPPORTED_STACK,
             "model_mode": getattr(active_model, "mode", "custom"),
-            "model_name": getattr(active_model, "model_name", config.ollama_model),
+            "model_name": getattr(active_model, "model_name", config.local_model),
+            "local_model": config.local_model,
+            "gemini_configured": bool(config.gemini_api_key),
+            "gemini_coding_model": config.gemini_coding_model if config.gemini_api_key else None,
             "api_key_required": bool(config.api_key),
         }
 
@@ -231,26 +241,32 @@ def create_app(
         active_model = runtime["model"]
         return {
             "stack": SUPPORTED_STACK,
-            "stack_label": "Vue.js 3 (Vite) + FastAPI + PostgreSQL",
+            "stack_label": "Vue.js 3 (Vite + TS) + FastAPI + PostgreSQL",
             "model_mode": getattr(active_model, "mode", "custom"),
-            "model_name": getattr(active_model, "model_name", config.ollama_model),
-            "ollama_model": config.ollama_model,
+            "model_name": getattr(active_model, "model_name", config.local_model),
+            "ollama_model": config.local_model,
+            "local_model": config.local_model,
             "ollama_configured": bool(config.ollama_base_url),
+            "gemini_configured": bool(config.gemini_api_key),
+            "gemini_coding_model": config.gemini_coding_model,
+            "gemini_fallback_model": config.gemini_fallback_model,
+            "gemini_min_gap_sec": config.gemini_min_gap_sec,
             "max_repairs": config.max_repairs,
             "max_runs_per_process": config.max_runs_per_process,
             "agents": [
-                {"id": "supervisor", "name": "Supervisor", "description": "Scopes request and flags only blocking unknowns.", "prompt": prompts.SUPERVISOR},
-                {"id": "architecture", "name": "Architecture", "description": "Creates editable UI, entity, API, and check contract.", "prompt": prompts.ARCHITECT},
-                {"id": "code_generation", "name": "Code generation", "description": "Emits Vue 3, FastAPI, PostgreSQL, and preview.html.", "prompt": prompts.GENERATOR},
-                {"id": "testing", "name": "Testing", "description": "Runs static verification checks and proposes manual checks.", "prompt": prompts.TESTER},
-                {"id": "debugging", "name": "Debugging", "description": "Repairs failed checks within a strict repair budget.", "prompt": prompts.DEBUGGER},
-                {"id": "code_quality", "name": "Code quality", "description": "Reviews blockers, validation, and preview safety.", "prompt": prompts.QUALITY},
+                {"id": "supervisor", "name": "Supervisor", "description": "Local Ollama: scopes rich product brief + DPDP/GDPR/WCAG rules.", "prompt": prompts.SUPERVISOR},
+                {"id": "architecture", "name": "Architecture", "description": "Local Ollama: designs complex contract & 3 logical generation batches.", "prompt": prompts.ARCHITECT},
+                {"id": "code_generation", "name": "Code generation", "description": "Gemini API (Ollama fallback): batched Vue 3 TS, FastAPI & preview.html with checkpoints.", "prompt": prompts.GENERATOR},
+                {"id": "testing", "name": "Testing", "description": "Local Ollama: static safety, Vue/FastAPI contract, WCAG & privacy checks.", "prompt": prompts.TESTER},
+                {"id": "debugging", "name": "Debugging", "description": "Local Ollama first; escalates failing files to Gemini on retry >= 2.", "prompt": prompts.DEBUGGER},
+                {"id": "code_quality", "name": "Code quality", "description": "Local Ollama: reviews blockers, API alignment, privacy & preview safety.", "prompt": prompts.QUALITY},
             ],
             "allowlists": {
                 "npm": sorted(ALLOWED_NPM_DEPENDENCIES),
                 "python": sorted(ALLOWED_PYTHON_DEPENDENCIES),
                 "roots": [*ALLOWED_ROOTS, *sorted(ALLOWED_ROOT_FILES)],
             },
+            "compliance_packs": get_policy_pack_catalog(),
         }
 
     @application.get("/v1/benchmark/tasks", dependencies=[Depends(verify_api_key)])
@@ -288,12 +304,14 @@ def create_app(
         if unsupported_stack_requested(payload.prompt):
             raise HTTPException(status_code=422, detail=unsupported_stack_message())
         run_id = str(uuid.uuid4())
+        compliance_profile = resolve_compliance_profile(payload.prompt, payload.compliance_region)
         initial_state = {
             "run_id": run_id,
             "project_id": payload.project_id,
             "base_revision": payload.base_revision,
             "prompt": payload.prompt,
             "stack": SUPPORTED_STACK,
+            "compliance_profile": compliance_profile,
             "status": "queued",
             "repair_count": 0,
             "plan_approved": False,
@@ -415,6 +433,44 @@ def create_app(
         else:
             await progress(run_id, "run", "cancelled", "Run cancellation was requested.")
         return {"run_id": run_id, "status": "cancelling"}
+
+    @application.get("/v1/runs/{run_id}/checkpoint", dependencies=[Depends(verify_api_key)])
+    async def get_run_checkpoint(run_id: str) -> dict[str, Any]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        ckpt = runtime["checkpoint_store"].load(run_id)
+        if ckpt is None:
+            return {"run_id": run_id, "exists": False, "completed_batches": [], "file_count": 0}
+        return {
+            "run_id": run_id,
+            "exists": True,
+            "status": ckpt.get("status"),
+            "completed_batches": ckpt.get("completed_batches", []),
+            "batch_responses": ckpt.get("batch_responses", {}),
+            "file_count": len(ckpt.get("files") or {}),
+            "last_error": ckpt.get("last_error"),
+            "updated_at": ckpt.get("updated_at"),
+        }
+
+    @application.post("/v1/runs/{run_id}/resume", dependencies=[Depends(verify_api_key)])
+    async def resume_run(run_id: str) -> dict[str, Any]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        if run["status"] in {"approved", "rejected"}:
+            raise HTTPException(status_code=409, detail="Completed approved/rejected run cannot be resumed")
+        ckpt = runtime["checkpoint_store"].load(run_id)
+        completed = ckpt.get("completed_batches", []) if ckpt else []
+        await progress(
+            run_id,
+            "run",
+            "generating",
+            f"[RESUMED] Resuming run from checkpoint ({len(completed)} completed batch(es) will be skipped).",
+            {"completed_batches": len(completed)},
+        )
+        launch(run_id, lambda: execute_graph(run_id, recover=True))
+        return {"run_id": run_id, "status": "resuming", "completed_batches": completed}
 
     @application.get("/v1/runs/{run_id}/export.zip", dependencies=[Depends(verify_api_key)])
     async def export_zip(run_id: str) -> Response:

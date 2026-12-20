@@ -1,3 +1,4 @@
+import { formatCompliancePromptBlock, resolveComplianceProfile, type ComplianceProfile } from "./compliance.js";
 import type { StructuredModel } from "./model.js";
 import { validateCandidatePaths, validateDependencyManifest } from "./policy.js";
 import * as prompts from "./prompts.js";
@@ -97,16 +98,22 @@ export class OrchestrationEngine {
     private readonly maxRepairs: number
   ) {}
 
+  private activeProfile(state: AgentState): ComplianceProfile {
+    return state.compliance_profile ?? resolveComplianceProfile(state.prompt, "auto");
+  }
+
   async runToPlanGate(state: AgentState, signal: AbortSignal): Promise<AgentState> {
     const next: AgentState = structuredClone(state);
+    const profile = this.activeProfile(next);
+    next.compliance_profile = profile;
 
     // 1. Supervisor
     this.progress(
       next.run_id,
       "supervisor",
       "planning",
-      "Supervisor is reviewing the request.",
-      { adapter: this.model.mode }
+      `Supervisor is reviewing the request (${profile.label}).`,
+      { adapter: this.model.mode, region: profile.region }
     );
     const supervisorOut = await generateWithProgress<SupervisorOutput>(
       this.model,
@@ -117,7 +124,7 @@ export class OrchestrationEngine {
       "Supervisor is still reviewing the request.",
       "supervisor",
       prompts.SUPERVISOR,
-      next.prompt,
+      `${next.prompt}\n\n${formatCompliancePromptBlock(profile)}`,
       "SupervisorOutput",
       signal
     );
@@ -132,7 +139,7 @@ export class OrchestrationEngine {
       next.run_id,
       "architecture",
       "planning",
-      "Architecture contract is being prepared."
+      `Architecture contract is being prepared (${profile.label}).`
     );
     const planRaw = await generateWithProgress<ArchitectureContract>(
       this.model,
@@ -148,15 +155,18 @@ export class OrchestrationEngine {
         supervisor_summary: next.supervisor_summary,
         clarifying_questions: next.clarifying_questions,
         target: next.stack,
+        compliance_profile: profile,
+        compliance_rules: formatCompliancePromptBlock(profile),
       }),
       "ArchitectureContract",
       signal
     );
     const plan = validateArchitectureContract(planRaw);
-    if (next.clarifying_questions.length > 0) {
+    const extraQuestions = [...next.clarifying_questions, ...profile.clarifying_questions];
+    if (extraQuestions.length > 0) {
       plan.clarifying_questions = [
-        ...new Set([...plan.clarifying_questions, ...next.clarifying_questions]),
-      ];
+        ...new Set([...plan.clarifying_questions, ...extraQuestions]),
+      ].slice(0, 6);
     }
     next.plan = plan;
     next.status = "awaiting_plan";
@@ -196,6 +206,7 @@ export class OrchestrationEngine {
         "planning",
         "Refining architecture contract with your additional requirements."
       );
+      const profile = this.activeProfile(next);
       const revisedRaw = await generateWithProgress<ArchitectureContract>(
         this.model,
         this.progress,
@@ -212,6 +223,8 @@ export class OrchestrationEngine {
           previous_plan: next.plan,
           plan_feedback: feedback,
           target: next.stack,
+          compliance_profile: profile,
+          compliance_rules: formatCompliancePromptBlock(profile),
         }),
         "ArchitectureContract",
         signal
@@ -268,6 +281,8 @@ export class OrchestrationEngine {
       throw new Error("Missing architecture plan before code generation");
     }
 
+    const profile = this.activeProfile(next);
+    next.compliance_profile = profile;
     const hasPrevious = (next.candidate?.length ?? 0) > 0;
     // 3. Code Generation
     this.progress(
@@ -276,7 +291,7 @@ export class OrchestrationEngine {
       "generating",
       hasPrevious && next.feedback
         ? "Applying your requested changes to project files and live preview."
-        : "Code-generation agent is preparing project files and live preview."
+        : `Code-generation agent is building project files (${profile.label}).`
     );
     const bundle = await generateWithProgress<CodeBundle>(
       this.model,
@@ -290,6 +305,8 @@ export class OrchestrationEngine {
       jsonContext({
         prompt: next.prompt,
         contract: next.plan,
+        compliance_profile: profile,
+        compliance_rules: formatCompliancePromptBlock(profile),
         previous_candidate: next.candidate ?? [],
         review_feedback: next.feedback ?? "",
         return_only_changed_files: hasPrevious,
@@ -313,11 +330,12 @@ export class OrchestrationEngine {
         next.run_id,
         "testing",
         "verifying",
-        "Testing agent is preparing checks; static verification is running."
+        `Testing agent is running static, privacy, and WCAG 2.1 AA checks (${profile.label}).`
       );
       const verification = verifyCandidate(
         next.candidate,
-        next.plan.acceptance_checks
+        next.plan.acceptance_checks,
+        profile
       );
       next.verification = verification;
 
@@ -382,6 +400,8 @@ export class OrchestrationEngine {
         prompts.QUALITY,
         jsonContext({
           contract: next.plan,
+          compliance_profile: profile,
+          compliance_rules: formatCompliancePromptBlock(profile),
           candidate_files: next.candidate,
           static_verification: verification,
         }),
@@ -427,6 +447,7 @@ export class OrchestrationEngine {
   }
 
   private async runDebugger(state: AgentState, signal: AbortSignal): Promise<void> {
+    const profile = this.activeProfile(state);
     const attempt = state.repair_count + 1;
     this.progress(
       state.run_id,
@@ -452,6 +473,8 @@ export class OrchestrationEngine {
       "debugging",
       prompts.DEBUGGER,
       jsonContext({
+        compliance_profile: profile,
+        compliance_rules: formatCompliancePromptBlock(profile),
         failed_static_checks: failedChecks,
         blocking_quality_findings: blockingFindings,
         candidate_files: state.candidate ?? [],

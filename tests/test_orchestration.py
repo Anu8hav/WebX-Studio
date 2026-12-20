@@ -11,6 +11,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app import prompts
+from app.compliance import resolve_compliance_profile
 from app.main import create_app
 from app.model import LocalPreviewModel, strip_markdown_fences
 from app.policy import (
@@ -243,6 +244,193 @@ class ApiWorkflowTests(unittest.TestCase):
                 export_res = client.get(f"/v1/runs/{run_id}/export.zip")
                 self.assertEqual(export_res.status_code, 200)
                 self.assertEqual(export_res.headers["content-type"], "application/zip")
+
+
+class ComplianceAndAccessibilityTests(unittest.TestCase):
+    def test_region_detection_and_override(self) -> None:
+        self.assertEqual(resolve_compliance_profile("Build a clinic portal for India DPDP users", "auto")["region"], "india")
+        self.assertEqual(resolve_compliance_profile("Build a booking app for Germany under GDPR", "auto")["region"], "europe")
+        self.assertEqual(resolve_compliance_profile("Build a SaaS app for Mumbai and Berlin customers", "auto")["region"], "both")
+        self.assertEqual(resolve_compliance_profile("Build a neutral inventory tracker", "auto")["region"], "global")
+        manual = resolve_compliance_profile("Build a catalog for India users", "europe")
+        self.assertEqual(manual["region"], "europe")
+        self.assertEqual(manual["source"], "manual")
+
+    def test_templates_pass_all_regions(self) -> None:
+        for region in ("india", "europe", "both", "global"):
+            profile = resolve_compliance_profile("Build a feedback board", region)
+            plan = build_architecture_contract("Build a feedback board", profile)
+            bundle = build_candidate_bundle("Build a feedback board", plan, profile)
+            result = verify_candidate(bundle["files"], plan["acceptance_checks"], profile)
+            self.assertTrue(result["passed"], f"{region} failed: {result['checks']}")
+            check_names = {c["name"]: c["passed"] for c in result["checks"]}
+            self.assertTrue(check_names.get("accessibility_wcag_aa"))
+            self.assertTrue(check_names.get(f"privacy_compliance:{region}"))
+
+    def test_static_checks_catch_privacy_and_a11y_violations(self) -> None:
+        profile_in = resolve_compliance_profile("Build a feedback board", "india")
+        plan = build_architecture_contract("Build a feedback board", profile_in)
+        bundle = build_candidate_bundle("Build a feedback board", plan, profile_in)
+        preticked = [
+            {
+                "path": f["path"],
+                "content": (
+                    f["content"].replace('id="dpdp-consent" name="dpdp-consent" type="checkbox"', 'id="dpdp-consent" name="dpdp-consent" type="checkbox" checked')
+                    if f["path"] == "frontend/preview.html"
+                    else f["content"]
+                ),
+            }
+            for f in bundle["files"]
+        ]
+        res_in = verify_candidate(preticked, plan["acceptance_checks"], profile_in)
+        self.assertFalse(res_in["passed"])
+        priv_in = next(c for c in res_in["checks"] if c["name"] == "privacy_compliance:india")
+        self.assertFalse(priv_in["passed"])
+
+        profile_eu = resolve_compliance_profile("Build a feedback board", "europe")
+        bundle_eu = build_candidate_bundle("Build a feedback board", plan, profile_eu)
+        no_reject = [
+            {
+                "path": f["path"],
+                "content": (
+                    f["content"].replace("Reject All", "Close Banner")
+                    if f["path"] == "frontend/preview.html"
+                    else f["content"]
+                ),
+            }
+            for f in bundle_eu["files"]
+        ]
+        res_eu = verify_candidate(no_reject, plan["acceptance_checks"], profile_eu)
+        self.assertFalse(res_eu["passed"])
+        priv_eu = next(c for c in res_eu["checks"] if c["name"] == "privacy_compliance:europe")
+        self.assertFalse(priv_eu["passed"])
+
+
+class HybridRouterAndCheckpointTests(unittest.TestCase):
+    def test_checkpoint_store_persists_and_tracks_completed_batches(self) -> None:
+        from app.checkpoints import BatchCheckpointStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BatchCheckpointStore(Path(directory))
+            store.initialize_if_missing(
+                "run-abc",
+                "Build a clinic portal",
+                {"region": "india"},
+                {"title": "Clinic Portal"},
+                [{"id": "batch_1_backend", "label": "Backend", "paths": ["backend/app/main.py"]}],
+            )
+            store.record_batch(
+                "run-abc",
+                "batch_1_backend",
+                [{"path": "backend/app/main.py", "content": "# ok\n"}],
+                {"provider": "gemini", "model": "gemini-helium", "summary": "Backend generated"},
+            )
+            loaded = store.load("run-abc")
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded["completed_batches"], ["batch_1_backend"])
+            self.assertIn("backend/app/main.py", loaded["files"])
+            self.assertEqual(loaded["batch_responses"]["batch_1_backend"]["model"], "gemini-helium")
+
+    def test_policy_and_verification_cover_ts_vue_and_secret_safety(self) -> None:
+        validate_dependency_manifest(
+            "frontend/package.json",
+            '{"dependencies":{"vue":"^3.5.0","vue-router":"^4.4.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-vue":"^5.2.0","typescript":"^5.6.0","vue-tsc":"^2.1.0"},"scripts":{"dev":"vite","build":"vite build","typecheck":"vue-tsc --noEmit"}}',
+        )
+        with self.assertRaises(ValueError):
+            validate_dependency_manifest(
+                "frontend/package.json",
+                '{"dependencies":{"vue":"^3.5.0"},"scripts":{"build":"vue-tsc --noEmit && vite build"}}',
+            )
+
+        prompt = "Build a product catalog"
+        plan = build_architecture_contract(prompt)
+        bundle = build_candidate_bundle(prompt, plan)
+        bad_secret = [
+            {
+                "path": f["path"],
+                "content": (f["content"] + "\nconst k = import.meta.env.GEMINI_API_KEY;\n") if f["path"] == "frontend/src/App.vue" else f["content"],
+            }
+            for f in bundle["files"]
+        ]
+        res = verify_candidate(bad_secret, plan["acceptance_checks"])
+        self.assertFalse(res["passed"])
+        secret_check = next(c for c in res["checks"] if c["name"] == "frontend_secret_safety")
+        self.assertFalse(secret_check["passed"])
+
+    def test_router_fallback_chain_on_429_and_daily_quota(self) -> None:
+        import asyncio
+        import json as _json
+        import httpx
+        from unittest.mock import AsyncMock, patch
+        from app.llm_router import HybridLLMRouter
+        from app.schemas import BatchFileBundle
+
+        events: list[tuple[str, str]] = []
+
+        async def run_scenario() -> BatchFileBundle:
+            settings = Settings(
+                gemini_api_key="test-key",
+                gemini_coding_model="gemini-helium",
+                gemini_fallback_model="gemini-3.5-flash-lite",
+                gemini_min_gap_sec=0.0,
+                use_template_preview=False,
+            )
+            router = HybridLLMRouter(settings, local_model=LocalPreviewModel())
+
+            calls: list[str] = []
+
+            async def fake_post(model_id: str, instructions: str, user_content: str, timeout_seconds: float) -> httpx.Response:
+                calls.append(model_id)
+                if model_id == "gemini-helium":
+                    return httpx.Response(
+                        429,
+                        json={
+                            "error": {
+                                "status": "RESOURCE_EXHAUSTED",
+                                "message": "Quota exceeded: RequestsPerDay",
+                                "details": [{"retryDelay": "2s"}],
+                            }
+                        },
+                    )
+                payload = {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": _json.dumps(
+                                            {
+                                                "summary": "Fallback succeeded",
+                                                "files": [{"path": "README.md", "content": "# Hello\n"}],
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+                return httpx.Response(200, json=payload)
+
+            async def hook(tag: str, msg: str) -> None:
+                events.append((tag, msg))
+
+            with patch.object(router, "_post_gemini", new=AsyncMock(side_effect=fake_post)):
+                return await router.invoke_gemini_with_resilience(
+                    "code_generation",
+                    "sys",
+                    "{}",
+                    BatchFileBundle,
+                    status_hook=hook,
+                )
+
+        result = asyncio.run(run_scenario())
+        self.assertEqual(result.files[0].path, "README.md")
+        tags = [tag for tag, _ in events]
+        self.assertIn("RATE_LIMIT", tags)
+        self.assertIn("FALLBACK", tags)
+        self.assertIn("RESUMED", tags)
 
 
 if __name__ == "__main__":

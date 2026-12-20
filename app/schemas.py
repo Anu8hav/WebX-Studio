@@ -19,6 +19,7 @@ class RunRequest(StrictModel):
     project_id: str = Field(min_length=1, max_length=100)
     base_revision: str = Field(min_length=1, max_length=100)
     prompt: str = Field(min_length=10, max_length=12_000)
+    compliance_region: Literal["auto", "india", "europe", "both", "global"] = "auto"
 
 
 class ReviewDecision(StrictModel):
@@ -49,6 +50,13 @@ class ApiOperation(StrictModel):
     purpose: str = Field(min_length=3, max_length=300)
 
 
+class GenerationBatch(StrictModel):
+    id: str = Field(pattern=r"^[a-z0-9_-]{2,40}$")
+    label: str = Field(min_length=3, max_length=120)
+    paths: list[str] = Field(min_length=1, max_length=20)
+    notes: str = Field(default="", max_length=500)
+
+
 class ArchitectureContract(StrictModel):
     title: str = Field(min_length=3, max_length=120)
     summary: str = Field(min_length=10, max_length=1_000)
@@ -59,6 +67,7 @@ class ArchitectureContract(StrictModel):
     acceptance_checks: list[str] = Field(min_length=1, max_length=30)
     assumptions: list[str] = Field(default_factory=list, max_length=20)
     clarifying_questions: list[str] = Field(default_factory=list, max_length=10)
+    batches: list[GenerationBatch] = Field(default_factory=list, max_length=6)
 
 
 class FilePatch(StrictModel):
@@ -77,6 +86,26 @@ class CodeBundle(StrictModel):
             raise ValueError("A candidate cannot contain duplicate file paths")
         if sum(len(file.content.encode("utf-8")) for file in self.files) > 500_000:
             raise ValueError("Candidate content exceeds the 500 KB run limit")
+        return self
+
+
+class BatchFile(BaseModel):
+    path: str = Field(min_length=1, max_length=240)
+    content: str = Field(max_length=150_000)
+    operation: Literal["upsert"] = "upsert"
+
+
+class BatchFileBundle(BaseModel):
+    files: list[BatchFile] = Field(min_length=1, max_length=25)
+    summary: str = Field(default="Generated batch files", max_length=1_000)
+
+    @model_validator(mode="after")
+    def validate_batch_size_and_unique_paths(self) -> BatchFileBundle:
+        cleaned_paths = [f.path.strip().lstrip("./") for f in self.files]
+        if len(set(cleaned_paths)) != len(cleaned_paths):
+            raise ValueError("Batch contains duplicate file paths")
+        if sum(len(file.content.encode("utf-8")) for file in self.files) > 400_000:
+            raise ValueError("Batch content exceeds the 400 KB per-batch limit")
         return self
 
 

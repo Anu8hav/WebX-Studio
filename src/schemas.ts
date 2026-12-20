@@ -1,3 +1,5 @@
+import type { ComplianceProfile, ComplianceRegionRequest } from "./compliance.js";
+
 export const SUPPORTED_STACK = "vue-fastapi-postgres";
 
 export const UNSUPPORTED_STACK_MESSAGE =
@@ -121,6 +123,7 @@ export interface RunRequest {
   project_id: string;
   base_revision: string;
   prompt: string;
+  compliance_region?: ComplianceRegionRequest;
 }
 
 export interface EventRecord {
@@ -139,6 +142,7 @@ export interface AgentState {
   base_revision: string;
   prompt: string;
   stack: string;
+  compliance_profile?: ComplianceProfile;
   status: string;
   supervisor_summary?: string;
   clarifying_questions?: string[];
@@ -174,7 +178,7 @@ export function validateRunRequest(body: unknown): RunRequest {
     throw new Error("Request body must be a JSON object");
   }
   const obj = body as Record<string, unknown>;
-  const allowed = new Set(["project_id", "base_revision", "prompt"]);
+  const allowed = new Set(["project_id", "base_revision", "prompt", "compliance_region"]);
   for (const key of Object.keys(obj)) {
     if (!allowed.has(key)) {
       throw new Error(`Extra field not permitted: ${key}`);
@@ -183,6 +187,7 @@ export function validateRunRequest(body: unknown): RunRequest {
   const project_id = obj.project_id;
   const base_revision = obj.base_revision;
   const prompt = obj.prompt;
+  const compliance_region_raw = obj.compliance_region ?? "auto";
   if (typeof project_id !== "string" || project_id.length < 1 || project_id.length > 100) {
     throw new Error("project_id must be a string between 1 and 100 characters");
   }
@@ -192,7 +197,16 @@ export function validateRunRequest(body: unknown): RunRequest {
   if (typeof prompt !== "string" || prompt.length < 10 || prompt.length > 12_000) {
     throw new Error("prompt must be a string between 10 and 12000 characters");
   }
-  return { project_id, base_revision, prompt };
+  const validRegions = new Set(["auto", "india", "europe", "both", "global"]);
+  if (typeof compliance_region_raw !== "string" || !validRegions.has(compliance_region_raw)) {
+    throw new Error("compliance_region must be one of: auto, india, europe, both, global");
+  }
+  return {
+    project_id,
+    base_revision,
+    prompt,
+    compliance_region: compliance_region_raw as ComplianceRegionRequest,
+  };
 }
 
 export function validateArchitectureContract(value: unknown): ArchitectureContract {
