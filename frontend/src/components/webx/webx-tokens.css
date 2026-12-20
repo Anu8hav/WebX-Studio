@@ -1,23 +1,53 @@
-﻿:root {
-  --bg: #e4e1d0;
-  --bg-deep: #d9d5c2;
-  --surface: #ece9da;
-  --surface-raised: #f0ede0;
-  --surface-soft: #dddbc9;
-  --line: rgba(32, 56, 80, 0.12);
-  --line-strong: rgba(32, 56, 80, 0.24);
-  --text: #203850;
-  --text-secondary: #3d5268;
-  --text-muted: #627588;
-  --accent: #203850;
-  --accent-soft: rgba(32, 56, 80, 0.1);
-  --accent-text: #203850;
+﻿/* WebX Studio design tokens — enhanced palette with light/dark themes.
+   Migrated from the WebX source `src/index.css` (commit c361408). The dark
+   theme is selected via `data-theme` on the root element, which the layout's
+   pre-paint script sets before first paint to avoid a flash. */
+
+:root {
+  --cream: #fff8ec;
+  --ink: #1b1630;
+  --violet: #7c3aed;
+  --pink: #ff3d8b;
+  --yellow: #ffd23f;
+  --mint: #2ee6a6;
+  --sky: #38bdf8;
+  --bg: var(--cream);
+  --bg-deep: #f5ebdc;
+  --surface: #fffcf6;
+  --surface-raised: #f6efe7;
+  --surface-soft: #eee5da;
+  --line: rgba(27, 22, 48, 0.18);
+  --line-strong: #837791;
+  --text: var(--ink);
+  --text-secondary: #443b55;
+  --text-muted: #605470;
+  --stroke: var(--ink);
+  --hard-shadow: 4px 4px 0 var(--stroke);
+  --grid: repeat(12, minmax(0, 1fr));
+  --gutter: 16px;
+  --page-padding: clamp(16px, 3vw, 48px);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --accent: var(--header-accent);
+  --accent-soft: var(--header-hover);
+  --accent-text: var(--header-accent);
   --danger: #b85c5c;
   --radius: 10px;
   --radius-sm: 8px;
-  --shadow: 0 1px 2px rgba(32, 56, 80, 0.06), 0 8px 20px rgba(32, 56, 80, 0.06);
-  --font: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --shadow: var(--hard-shadow);
+  --font: Inter, ui-sans-serif, system-ui, sans-serif;
+  --display: "Space Grotesk", var(--font);
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --header-bg: var(--bg);
+  --header-panel: #fff8ec;
+  --header-text: #1b1630;
+  --header-muted: #514361;
+  --header-border: var(--stroke);
+  --header-control-border: #837791;
+  --header-accent: #6730ca;
+  --header-hover: #eee4ff;
+  --header-primary: #7c3aed;
+  --header-primary-hover: #6325cc;
+  --header-primary-text: #ffffff;
   color-scheme: light;
   font-family: var(--font);
   color: var(--text);
@@ -27,6 +57,27 @@
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-theme="dark"] {
+  --bg: #14111f;
+  --bg-deep: #100d19;
+  --surface: #201a2e;
+  --surface-raised: #2a223b;
+  --surface-soft: #302842;
+  --line: rgba(232, 228, 242, 0.14);
+  --line-strong: #837697;
+  --text: var(--cream);
+  --text-secondary: #dfd3ec;
+  --text-muted: #bbb0ca;
+  --stroke: #a597ba;
+  --header-panel: #14111f;
+  --header-text: #fff8ec;
+  --header-muted: #c9bdd8;
+  --header-control-border: #837697;
+  --header-accent: #c7a8ff;
+  --header-hover: #35234f;
+  color-scheme: dark;
+}
+
 *,
 *::before,
 *::after {
@@ -34,8 +85,7 @@
 }
 
 html,
-body,
-#root {
+body {
   width: 100%;
   min-width: 320px;
   height: 100%;
