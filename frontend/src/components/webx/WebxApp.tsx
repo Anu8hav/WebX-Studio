@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import {
   Activity,
@@ -29,15 +29,24 @@ import {
   Rocket,
   Search,
   Send,
+  Settings,
   ShoppingCart,
   Smartphone,
   X,
   Zap,
 } from "lucide-react";
+import SiteHeader from "./SiteHeader";
+import { siteLinks, type SitePage } from "./siteNavigation";
 
-const Editor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+/* Monaco is loaded client-only (it touches browser globals) and lazily, so the
+   editor bundle is fetched only when the workspace first renders. The loading
+   fallback mirrors the WebX source's Suspense placeholder. */
+const Editor = dynamic(() => import("@monaco-editor/react"), {
+  ssr: false,
+  loading: () => <p className="editor-loading" role="status">Loading editor…</p>,
+});
 
-type View = "welcome" | "projects" | "new-project" | "workspace" | "preview";
+type View = "welcome" | "projects" | "new-project" | "workspace" | "preview" | "settings";
 
 interface Project {
   name: string;
@@ -97,14 +106,6 @@ const navItems: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "new-project", label: "New project", icon: Plus },
 ];
 
-const monoFontFallback = '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-
-function getMonoFontFamily() {
-  if (typeof window === "undefined") return monoFontFallback;
-  const token = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim();
-  return token || monoFontFallback;
-}
-
 const starterCode = `import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { Hero } from "@/components/marketing/hero"
@@ -121,8 +122,50 @@ export default function Page() {
   )
 }`;
 
+const monoFontFallback = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+
+function getMonoFontFamily() {
+  if (typeof window === "undefined") return monoFontFallback;
+  const token = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim();
+  return token || monoFontFallback;
+}
+
+function subscribeTheme(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
+}
+
+const getDarkTheme = () => document.documentElement.dataset.theme === "dark";
+const getServerTheme = () => false;
+
 export default function WebxApp() {
   const [view, setView] = useState<View>("welcome");
+  // Initialized to "home" so server and client renders agree during hydration;
+  // the mount effect below adopts any deep-linked hash (e.g. #templates).
+  const [sitePage, setSitePage] = useState<SitePage>("home");
+  // Subscribe to the pre-paint theme without writing a server default to storage.
+  const dark = useSyncExternalStore(subscribeTheme, getDarkTheme, getServerTheme);
+  const toggleTheme = () => {
+    const theme = getDarkTheme() ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content",
+      theme === "dark" ? "#14111f" : "#fff8ec");
+    try {
+      localStorage.setItem("site-studio-theme", theme);
+    } catch { /* Keep the toggle usable when storage is unavailable. */ }
+  };
+
+  useEffect(() => {
+    const syncPage = () => {
+      if (window.location.hash === "#main-content") return;
+      setSitePage(siteLinks.find(({ id }) => `#${id}` === window.location.hash)?.id ?? "home");
+      setView("welcome");
+    };
+    syncPage();
+    window.addEventListener("hashchange", syncPage);
+    return () => window.removeEventListener("hashchange", syncPage);
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [projectName, setProjectName] = useState("Acme Marketing Site");
   const [projectTitle, setProjectTitle] = useState("");
@@ -194,12 +237,7 @@ export default function WebxApp() {
   const renderSidebar = () => (
     <aside className="sidebar">
       <div className="sidebar-header">
-        <button className="brand" type="button" onClick={() => setView("welcome")} aria-label="WebX Studio home" title="WebX Studio">
-          <span className="brand-mark" aria-hidden="true">
-            <Code2 size={18} />
-          </span>
-          <span className="brand-name">WebX Studio</span>
-        </button>
+        <span>Workspace</span>
         <button
           className="sidebar-collapse-toggle"
           type="button"
@@ -211,16 +249,17 @@ export default function WebxApp() {
         </button>
       </div>
 
-      <nav className="sidebar-nav" aria-label="Main navigation">
+      <nav className="sidebar-nav" aria-label="Workspace navigation">
         {navItems.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
-            className={`nav-item ${view === id ? "active" : ""}`}
+            className={`nav-item${id === "new-project" ? " nav-item-create" : ""}${sitePage === "home" && view === id ? " active" : ""}`}
             aria-label={label}
-            aria-current={view === id ? "page" : undefined}
+            aria-current={sitePage === "home" && view === id ? "page" : undefined}
             title={label}
             onClick={() => {
+              setSitePage("home");
               if (id === "new-project") {
                 setPrompt("");
                 setProjectTitle("");
@@ -228,15 +267,28 @@ export default function WebxApp() {
               setView(id);
             }}
           >
-            <Icon size={16} />
+            <Icon size={16} aria-hidden="true" />
             <span>{label}</span>
           </button>
         ))}
       </nav>
 
-      <div className="team-switcher" aria-label="Workspace">
-        <span className="team-avatar" aria-hidden="true">W</span>
-        <span className="team-name">Personal workspace</span>
+      <div className="sidebar-footer">
+        <button
+          className={`nav-item ${sitePage === "home" && view === "settings" ? "active" : ""}`}
+          type="button"
+          aria-label="Settings"
+          aria-current={sitePage === "home" && view === "settings" ? "page" : undefined}
+          title="Settings"
+          onClick={() => { setSitePage("home"); setView("settings"); }}
+        >
+          <Settings size={16} aria-hidden="true" />
+          <span>Settings</span>
+        </button>
+        <div className="team-switcher" aria-label="Workspace">
+          <span className="team-avatar" aria-hidden="true">W</span>
+          <span className="team-name">Personal workspace</span>
+        </div>
       </div>
     </aside>
   );
@@ -320,32 +372,25 @@ export default function WebxApp() {
         {filteredProjects.map((project) => {
           const Icon = project.icon;
           return (
-            <div
+            <button
+              type="button"
               className="project-card"
               key={project.name}
               onClick={() => openProject(project.name, project.description)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  openProject(project.name, project.description);
-                }
-              }}
-              role="button"
-              tabIndex={0}
             >
-              <div className="project-card-top">
-                <span className="project-icon"><Icon size={18} /></span>
+              <span className="project-card-top">
+                <span className="project-icon"><Icon size={16} aria-hidden="true" /></span>
                 <span className="project-card-open" aria-hidden="true">
                   Open <ChevronRight size={14} />
                 </span>
-              </div>
-              <h3>{project.name}</h3>
-              <p>{project.description}</p>
-              <div className="project-card-meta">
+              </span>
+              <strong className="project-card-title">{project.name}</strong>
+              <span className="project-card-description">{project.description}</span>
+              <span className="project-card-meta">
                 <span><GitBranch size={13} aria-hidden="true" /> {project.branch}</span>
                 <span>Updated {project.updated}</span>
-              </div>
-            </div>
+              </span>
+            </button>
           );
         })}
         {filteredProjects.length === 0 && <div className="empty-search">No projects match “{search}”.</div>}
@@ -355,14 +400,15 @@ export default function WebxApp() {
 
   const renderWelcome = () => (
     <div className="page welcome-page">
+      <div className="welcome-index">
+        <span><span className="index-square" aria-hidden="true" /> Studio / Home</span>
+        <span>Website workspace</span>
+      </div>
       <div className="welcome-content">
-        <p className="welcome-kicker">A workspace for building websites</p>
-        <h1>
-          Shape the site
-          <span className="welcome-line"> you have in mind.</span>
-        </h1>
+        <p className="welcome-eyebrow">The website workbench</p>
+        <h1>From a brief<br className="welcome-break" /> to a website<span aria-hidden="true">.</span></h1>
         <p className="welcome-description">
-          Start with a rough idea, write the first version, and see it take shape in one place.
+          Describe the site you want to make, work directly in the code, and check the result in a browser preview.
         </p>
         <div className="welcome-actions">
           <button
@@ -374,52 +420,51 @@ export default function WebxApp() {
               setView("new-project");
             }}
           >
-            <Plus size={16} /> Start a project
+            Start a project <ArrowRight size={16} aria-hidden="true" />
           </button>
           <button type="button" className="secondary-button" onClick={() => setView("projects")}>
-            <Folder size={16} /> Open projects
+            Open projects
           </button>
         </div>
-        <div className="welcome-proof" aria-label="What you can do here">
-          <div className="proof-item">
-            <span className="proof-mark" aria-hidden="true">01</span>
-            <p>Write a brief in plain words.</p>
+      </div>
+      <figure className="welcome-aside">
+        <figcaption className="aside-window-bar">
+          <span><Code2 size={16} aria-hidden="true" /> Sample project</span>
+          <span>Home page</span>
+        </figcaption>
+        <div className="aside-window-body">
+          <div className="aside-note">
+            <span className="aside-note-label">Project brief</span>
+            <p>“A neighborhood print studio with classes, open sessions, and a way to get in touch.”</p>
           </div>
-          <div className="proof-item">
-            <span className="proof-mark" aria-hidden="true">02</span>
-            <p>Work in code when you need control.</p>
-          </div>
-          <div className="proof-item">
-            <span className="proof-mark" aria-hidden="true">03</span>
-            <p>Preview the result before you publish.</p>
+          <div className="aside-preview-card">
+            <div className="aside-preview-top"><strong>Folio Print Studio</strong><span>Workshops / Open studio</span></div>
+            <div className="folio-composition">
+              <div>
+                <p className="aside-headline">Make an<br /> impression</p>
+                <p className="folio-caption">Printmaking for curious hands</p>
+              </div>
+              <svg className="folio-print" viewBox="0 0 192 192" role="img" aria-label="Geometric print in violet and yellow">
+                <rect width="192" height="192" fill="var(--ink)" />
+                <path d="M0 0h96v96A96 96 0 0 1 0 0ZM96 192V96a96 96 0 0 1 96 96Z" fill="var(--violet)" />
+                <path d="M96 0h96a96 96 0 0 1-96 96ZM0 192a96 96 0 0 1 96-96v96Z" fill="var(--yellow)" />
+                <circle cx="96" cy="96" r="28" fill="var(--cream)" />
+              </svg>
+            </div>
+            <div className="folio-footer"><span>Learn the craft</span><span>Find a session <ArrowRight size={14} aria-hidden="true" /></span></div>
           </div>
         </div>
-      </div>
-      <div className="welcome-aside" aria-hidden="true">
-        <div className="aside-window">
-          <div className="aside-window-bar">
-            <span className="window-dots"><i /><i /><i /></span>
-            <span className="window-title">studio-preview</span>
-          </div>
-          <div className="aside-window-body">
-            <div className="aside-note">
-              <span className="aside-note-label">Project brief</span>
-              <p>A small site for a neighborhood studio. Classes, work, and a way to get in touch.</p>
-            </div>
-            <div className="aside-preview-card">
-              <div className="aside-preview-top">
-                <span>Home page</span>
-                <span className="aside-status">Draft</span>
-              </div>
-              <div className="aside-headline">Make room for good work.</div>
-              <div className="aside-line" />
-              <div className="aside-line short" />
-              <div className="aside-blocks">
-                <div />
-                <div />
-              </div>
-            </div>
-          </div>
+      </figure>
+      <ol className="welcome-proof" aria-label="Project workflow">
+        <li className="proof-item"><span className="proof-mark" aria-hidden="true">01</span><div><h2>Brief</h2><p>Describe the pages you need and who they’re for.</p></div></li>
+        <li className="proof-item"><span className="proof-mark" aria-hidden="true">02</span><div><h2>Code</h2><p>Open the editor to inspect and revise the source.</p></div></li>
+        <li className="proof-item"><span className="proof-mark" aria-hidden="true">03</span><div><h2>Preview</h2><p>See how a site looks at desktop and mobile widths.</p></div></li>
+      </ol>
+      <div className="studio-marquee" aria-hidden="true">
+        <div className="studio-marquee-track">
+          {Array.from({ length: 5 }, (_, index) => (
+            <span key={index}>Project brief <Check size={16} /> Source code <Code2 size={16} /> Browser preview <Monitor size={16} /></span>
+          ))}
         </div>
       </div>
     </div>
@@ -429,8 +474,8 @@ export default function WebxApp() {
     <div className="page new-project-page">
       <div className="new-project-inner">
         <p className="page-kicker">New project</p>
-        <h1>What are you building?</h1>
-        <p className="page-lead">Give it a name and a short description. You can refine both later.</p>
+         <h1>Write a project brief</h1>
+         <p className="page-lead">Name your site and describe the pages or features it needs.</p>
         <form
           className="new-project-form"
           onSubmit={(event) => {
@@ -470,7 +515,6 @@ export default function WebxApp() {
       </div>
     </div>
   );
-
   const renderFileTree = () => (
     <aside className="file-explorer">
       <div className="subpanel-heading">
@@ -511,7 +555,7 @@ export default function WebxApp() {
         <Editor
           height="100%"
           language={activeFile.endsWith(".css") ? "css" : "typescript"}
-          theme="light"
+          theme={dark ? "vs-dark" : "light"}
           value={code}
           onChange={(value) => setCode(value || "")}
           options={{
@@ -677,16 +721,72 @@ export default function WebxApp() {
   );
 
   return (
+    <>
+    <SiteHeader
+      items={siteLinks}
+      page={sitePage === "home" && view !== "welcome" ? null : sitePage}
+      dark={dark}
+      onThemeChange={toggleTheme}
+      onNavigate={(page) => { setSitePage(page); setView("welcome"); }}
+      onAuth={() => showToast("Authentication isn't connected in this preview.")}
+    />
     <div className={`studio-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       {renderSidebar()}
-      <main className="main-content">
+      <main id="main-content" className="main-content" tabIndex={-1}>
+        {sitePage === "home" ? <>
+        {view === "settings" && <section className="site-resource">
+          <h1>Settings</h1>
+          <article className="resource-panel resource-panel-wide">
+            <h2>Appearance</h2>
+            <p>Choose the theme for your workspace. Your preference is saved on this device.</p>
+            <button className="toolbar-button" type="button" onClick={toggleTheme}>
+              Switch to {dark ? "light" : "dark"} mode
+            </button>
+          </article>
+        </section>}
         {view === "welcome" && renderWelcome()}
         {view === "projects" && renderProjects()}
         {view === "new-project" && renderNewProject()}
         {view === "workspace" && <>{renderWorkspaceTopbar()}{renderWorkspace()}</>}
         {view === "preview" && <>{renderWorkspaceTopbar()}{renderPreview()}</>}
+        </> : <section className="site-resource">
+          <h1>{siteLinks.find(({ id }) => id === sitePage)?.label}</h1>
+          {sitePage === "templates" && <>
+            <div className="resource-panel resource-panel-wide">
+              <p>Start with a project description and make it your own. A template library isn&apos;t connected in this preview.</p>
+              <a href="#home" className="primary-button">Go to homepage</a>
+            </div>
+          </>}
+          {sitePage === "documentation" && <>
+            <p className="resource-intro">Use this workspace to draft a website, explore the editor, and preview a project.</p>
+            <article className="resource-panel">
+              <h2>Create a project</h2>
+              <p>Choose New project in the sidebar, give your project a name, and describe the website you want to build.</p>
+            </article>
+            <article className="resource-panel resource-panel-wide">
+              <h2>Edit and preview</h2>
+              <p>Open a project to explore its files and edit the sample code. Preview shows an example website, not a live rendering of your edits.</p>
+            </article>
+            <article className="resource-panel">
+              <h2>Preview limitations</h2>
+              <p>AI generation, authentication, and publishing are not connected. Projects and edits are held in memory and reset when you reload.</p>
+            </article>
+          </>}
+          {sitePage === "support" && <>
+            <p className="resource-intro">Need help getting started? Visit <a href="#documentation">Documentation</a> for a walkthrough of the workspace.</p>
+            <article className="resource-panel resource-panel-wide">
+              <h2>Before you reload</h2>
+              <p>This is a frontend preview. Copy any edits you want to keep before closing or refreshing the page.</p>
+            </article>
+            <article className="resource-panel">
+              <h2>Contact support</h2>
+              <p>A support channel hasn&apos;t been configured for this preview.</p>
+            </article>
+          </>}
+        </section>}
       </main>
       {toast && <div className="toast-message" role="status" aria-live="polite"><Check size={15} aria-hidden="true" /> {toast}</div>}
     </div>
+    </>
   );
 }
