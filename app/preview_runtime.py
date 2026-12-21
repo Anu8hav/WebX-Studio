@@ -322,6 +322,13 @@ class LocalPreviewManager:
                 if still_running
                 else ""
             )
+            if not still_running and tail:
+                if "NameError" in tail or "ModuleNotFoundError" in tail or "ImportError" in tail:
+                    hint = (
+                        " Note: This is a generated Python code bug (missing import or undefined symbol), "
+                        "NOT a database connection error. You can still view the working UI directly at "
+                        f"GET /v1/runs/{safe_id}/preview (no backend DB needed for self-contained previews)."
+                    )
             raise PreviewRuntimeError(
                 f"Generated backend did not pass GET /healthz within {self.startup_timeout_seconds:g}s.{hint}{detail}"
             )

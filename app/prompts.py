@@ -182,13 +182,16 @@ Objective:
    - `backend/app/schemas.py`:
      * Pydantic v2 ONLY with `ConfigDict(from_attributes=True)` and strict `Field(...)` constraints. NO `class Config:` or `orm_mode`.
    - `backend/app/main.py`:
-     * FastAPI + SQLAlchemy 2.x reading `os.environ.get("DATABASE_URL", "sqlite:///./app.db")` (passing `connect_args={"check_same_thread": False}` when `DATABASE_URL.startswith("sqlite")`) so it works instantly without Docker AND switches seamlessly to PostgreSQL when `DATABASE_URL=postgresql+psycopg://...` is set.
+     * ALWAYS start with explicit imports: `import os`, `from typing import Generator, Optional`, `from fastapi import FastAPI, HTTPException, Depends`, `from fastapi.middleware.cors import CORSMiddleware`, `from sqlalchemy import ...`, `from sqlalchemy.orm import declarative_base, sessionmaker, Session`, and `from app.schemas import ...` (use `app.schemas`, NEVER `backend.app.schemas`, and NEVER import a non-existent `app.models` module!).
+     * FastAPI + SQLAlchemy 2.x reading `DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./app.db")`; pass `connect_args={"check_same_thread": False}` ONLY when `DATABASE_URL.startswith("sqlite")` so both SQLite and PostgreSQL work seamlessly.
+     * Define `def get_db() -> Generator[Session, None, None]:` explicitly in `backend/app/main.py` before using `Depends(get_db)`.
      * SQLAlchemy 2.x ORM / parameterized queries ONLY (never raw SQL f-strings). Call `Base.metadata.create_all(bind=engine)` at startup so tables are created automatically.
+     * NEVER call `eval()` or `exec()`! For calculators/expressions, write a safe `ast.parse(expr, mode="eval")` evaluator with an explicit operator allowlist (`+`, `-`, `*`, `/`, `%`, unary +/-).
      * Include `CORSMiddleware` allowing `http://localhost:5173` and `http://127.0.0.1:5173`.
      * Clean consistent REST routes (NO mismatched trailing slashes): `GET /healthz`, `GET/POST /api/v1/<resource>`, `GET/PUT/DELETE /api/v1/<resource>/{id}`, optional `GET /api/v1/<resource>/summary` when meaningful, plus privacy endpoints (`/api/v1/privacy/notice`, `/api/v1/privacy/consent`, `/api/v1/privacy/consent/withdraw`, `/api/v1/privacy/export`, `/api/v1/privacy/erase`) when DPDP/GDPR is active — using a standalone `ConsentPreference` table (NO fake `users` FK unless accounts were requested!).
      * Valid Python syntax (`ast.parse` clean). Return HTTP 201 on create, 404 on unknown ID, 422 on invalid payload.
    - `backend/seed.py` & `backend/tests/test_api.py`:
-     * Idempotent seed script inserting realistic, varied domain records (5-8 rich records matching the user's app — NO duplicate inserts when re-run).
+     * `backend/seed.py`: include `import os`, import ORM models directly `from app.main import Base, SessionLocal, engine, <Model>` (NEVER `from backend.app.models`), NEVER call `eval()`, and insert 5-8 realistic domain records idempotently (skip if rows already exist).
      * Pytest suite using `TestClient` covering `/healthz`, full CRUD lifecycle, and HTTP 422 validation.
    - `frontend/package.json`:
      * ALLOWED ONLY: `"vue"`, `"vue-router"`, `"vite"`, `"@vitejs/plugin-vue"`, `"typescript"`, `"vue-tsc"` (semver ranges only; NO git/http/file URLs).
@@ -266,6 +269,7 @@ Common Static Check -> Exact Fix Map:
 - "dependencies:backend/requirements.txt" -> ONLY `fastapi`, `python-multipart`, `uvicorn`, `pydantic`, `sqlalchemy`, `alembic`, `psycopg`, `pytest`, `httpx` with no flags or URLs.
 - "vue_sfc_syntax" -> Fix unbalanced `<template>`, `<script>`, or `<style>` tags.
 - "fastapi_contract" -> Add `CORSMiddleware` (allowing `http://localhost:5173`), `GET /healthz`, route decorators, or replace `orm_mode`/`class Config` with `ConfigDict(from_attributes=True)`.
+- "python_runtime_safety" -> Add missing `import os`, define `get_db()` before `Depends(get_db)`, import every referenced Pydantic schema from `app.schemas` (never `backend.app.*` or missing `app.models`), guard SQLite `connect_args={"check_same_thread": False}` with `if DATABASE_URL.startswith("sqlite")`, and replace any `eval()`/`exec()` with safe `ast.parse(..., mode="eval")`.
 - "frontend_secret_safety" -> Remove any API keys or Gemini endpoint URLs from `frontend/`.
 - "preview_safety" -> Remove external scripts/links/fetch/XHR/WebSocket/sendBeacon/CSP overrides from `frontend/preview.html`.
 - "preview_quality" -> Enrich `frontend/preview.html` while keeping its domain-native layout archetype (portfolio, menu, ledger, kanban, journal, landing), seeded interactive domain logic, safe `document.createElement` + `textContent`, cohesive inline CSS/SVG visuals, and immediate `render()`.

@@ -900,6 +900,60 @@ class PreviewRuntimeTests(unittest.TestCase):
         }
         self.assertGreaterEqual(len(portfolio_styles), 2, portfolio_styles)
 
+    def test_python_runtime_safety_catches_calculator_run_bugs(self) -> None:
+        from app.verification import _check_python_runtime_safety
+
+        broken = {
+            "backend/app/main.py": (
+                "from fastapi import FastAPI, Depends\n"
+                "from sqlalchemy import create_engine\n"
+                'DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./app.db")\n'
+                'engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})\n'
+                "app = FastAPI()\n"
+                '@app.post("/api/v1/calc", response_model=CalcResp)\n'
+                "def calc(db=Depends(get_db)):\n"
+                '    return {"r": eval("1+1")}\n'
+            ),
+            "backend/seed.py": (
+                "from backend.app.models import Base\n"
+                'url = os.environ.get("DATABASE_URL", "sqlite:///./app.db")\n'
+                'x = eval("2+2")\n'
+            ),
+        }
+        issues = _check_python_runtime_safety(broken)
+        joined = " | ".join(issues)
+        self.assertIn("import os", joined)
+        self.assertIn("get_db", joined)
+        self.assertIn("CalcResp", joined)
+        self.assertIn("eval()", joined)
+        self.assertIn("from backend.app.models", joined)
+        self.assertIn("check_same_thread", joined)
+
+        healthy = {
+            "backend/app/schemas.py": "from pydantic import BaseModel\nclass CalcResp(BaseModel):\n    r: float\n",
+            "backend/app/main.py": (
+                "import os\n"
+                "from fastapi import FastAPI, Depends\n"
+                "from sqlalchemy import create_engine\n"
+                "from sqlalchemy.orm import sessionmaker\n"
+                "from app.schemas import CalcResp\n"
+                'DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./app.db")\n'
+                'connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}\n'
+                "engine = create_engine(DATABASE_URL, connect_args=connect_args)\n"
+                "SessionLocal = sessionmaker(bind=engine)\n"
+                "def get_db():\n"
+                "    db = SessionLocal()\n"
+                "    try: yield db\n"
+                "    finally: db.close()\n"
+                "app = FastAPI()\n"
+                '@app.post("/api/v1/calc", response_model=CalcResp)\n'
+                "def calc(db=Depends(get_db)):\n"
+                '    return {"r": 2.0}\n'
+            ),
+            "backend/seed.py": "from app.main import SessionLocal\n",
+        }
+        self.assertEqual(_check_python_runtime_safety(healthy), [])
+
 
 if __name__ == "__main__":
     unittest.main()

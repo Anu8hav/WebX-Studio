@@ -456,7 +456,19 @@ def create_app(
             raise HTTPException(status_code=404, detail="Run not found")
         if run["status"] != "awaiting_plan":
             raise HTTPException(status_code=409, detail="Run is not waiting for plan approval")
-        await launch_resume(run_id, payload.model_dump(mode="json"))
+        decision = payload.model_dump(mode="json")
+        edited = decision.get("edited_plan")
+        if isinstance(edited, dict):
+            title = str(edited.get("title") or "").strip().lower()
+            summary = str(edited.get("summary") or "").strip().lower()
+            audience = str(edited.get("audience") or "").strip().lower()
+            if title == "string" and (summary.startswith("string") or audience == "string"):
+                logger.warning(
+                    "Ignored Swagger placeholder edited_plan on run %s to preserve generated plan.",
+                    run_id,
+                )
+                decision["edited_plan"] = None
+        await launch_resume(run_id, decision)
         return {"run_id": run_id, "status": "resuming"}
 
     @application.post("/v1/runs/{run_id}/review", dependencies=[Depends(verify_api_key)])

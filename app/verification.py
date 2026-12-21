@@ -176,6 +176,90 @@ def _check_fastapi_contract(by_path: dict[str, str]) -> list[str]:
     return issues
 
 
+def _check_python_runtime_safety(by_path: dict[str, str]) -> list[str]:
+    """Catch common runtime import/NameError crashes and unsafe eval/exec before preview starts."""
+    issues: list[str] = []
+    candidate_paths = set(by_path.keys())
+    for path, content in by_path.items():
+        if not path.startswith("backend/") or not path.endswith(".py") or path.startswith("backend/tests/"):
+            continue
+        try:
+            tree = ast.parse(content, filename=path)
+        except SyntaxError:
+            continue
+
+        imported_names: set[str] = set()
+        defined_names: set[str] = set()
+        used_root_names: set[str] = set()
+        attr_roots: set[str] = set()
+        bad_calls: list[str] = []
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported_names.add((alias.asname or alias.name.split(".")[0]))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                # Check for imports of backend.app.* which break when running from cwd=backend/
+                if mod.startswith("backend.app"):
+                    issues.append(
+                        f"{path}:{node.lineno}: use 'from app...' instead of 'from {mod}...' so uvicorn runs cleanly from backend/"
+                    )
+                elif mod.startswith("app."):
+                    rel_mod = mod.replace(".", "/")
+                    if (
+                        f"backend/{rel_mod}.py" not in candidate_paths
+                        and f"backend/{rel_mod}/__init__.py" not in candidate_paths
+                    ):
+                        issues.append(
+                            f"{path}:{node.lineno}: imports missing local module '{mod}' (file not in project)"
+                        )
+                for alias in node.names:
+                    imported_names.add(alias.asname or alias.name)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                defined_names.add(node.name)
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        defined_names.add(target.id)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                defined_names.add(node.target.id)
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                attr_roots.add(node.value.id)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                used_root_names.add(node.id)
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"}:
+                    bad_calls.append(f"{node.func.id}() at line {node.lineno}")
+
+        if "os" in attr_roots and "os" not in imported_names:
+            issues.append(f"{path}: uses 'os.' without 'import os'")
+
+        if bad_calls:
+            issues.append(
+                f"{path}: unsafe dynamic code execution forbidden ({', '.join(bad_calls)}) — use safe ast.parse arithmetic evaluation instead"
+            )
+
+        if path == "backend/app/main.py":
+            if re.search(r"Depends\s*\(\s*get_db\s*\)", content) and "get_db" not in (defined_names | imported_names):
+                issues.append(f"{path}: uses Depends(get_db) but 'get_db' is neither defined nor imported")
+            # Catch response_model=<Name> referencing an undefined/unimported schema
+            for match in re.finditer(r"response_model\s*=\s*(?:list\s*\[\s*)?([A-Z][A-Za-z0-9_]*)", content):
+                schema_name = match.group(1)
+                if schema_name not in (defined_names | imported_names):
+                    issues.append(
+                        f"{path}: response_model={schema_name} is not defined or imported from app.schemas"
+                    )
+            if "check_same_thread" in content and "startswith" not in content and "sqlite" in content.lower():
+                if not re.search(r"if\s+[^:\n]*sqlite", content, re.IGNORECASE):
+                    issues.append(
+                        f"{path}: pass connect_args={{'check_same_thread': False}} only when DATABASE_URL starts with 'sqlite'"
+                    )
+
+        _ = used_root_names  # reserved for future checks
+    return issues
+
+
 def _check_frontend_secret_safety(by_path: dict[str, str]) -> list[str]:
     issues: list[str] = []
     secret_re = re.compile(
@@ -303,6 +387,15 @@ def verify_candidate(
         "FastAPI entrypoint includes CORSMiddleware, routes, /healthz, and Pydantic v2 schemas."
         if not fastapi_issues
         else "FastAPI contract issues: " + "; ".join(fastapi_issues),
+    )
+
+    py_runtime_issues = _check_python_runtime_safety(by_path)
+    record(
+        "python_runtime_safety",
+        not py_runtime_issues,
+        "Backend Python imports, dependencies, DB config, and call safety checks passed."
+        if not py_runtime_issues
+        else "Backend Python runtime/security issues: " + "; ".join(py_runtime_issues),
     )
 
     secret_issues = _check_frontend_secret_safety(by_path)
