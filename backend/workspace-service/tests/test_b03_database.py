@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
@@ -13,6 +14,7 @@ import pytest
 
 from app.b03_service import (
     DeterministicAgentAdapter,
+    _record_message,
     append_message,
     approve_plan,
     create_snapshot,
@@ -30,7 +32,6 @@ import run_acceptance as acceptance  # noqa: E402
 USER_A = "aaaaaaaa-0002-0000-0000-000000000002"
 USER_B = "bbbbbbbb-2000-0000-0000-000000000002"
 PROJECT_A = "aaaaaaaa-2000-0000-0000-000000000001"
-BUILD_A = "aaaaaaaa-5000-0000-0000-000000000001"
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_B03_PROOF") != "1",
@@ -95,11 +96,16 @@ def b03_pg():
             logs,
         )
         psql(f"ALTER ROLE site_studio_runtime PASSWORD '{runtime_password}';")
+        port = mapped_port(container)
         dsn = (
-            f"host=127.0.0.1 port={mapped_port(container)} dbname=acceptance "
+            f"host=127.0.0.1 port={port} dbname=acceptance "
             f"user=site_studio_runtime password={runtime_password}"
         )
-        yield {"dsn": dsn, "logs": logs}
+        owner_dsn = (
+            f"host=127.0.0.1 port={port} dbname=acceptance "
+            f"user=acceptance_owner password={owner_password}"
+        )
+        yield {"dsn": dsn, "owner_dsn": owner_dsn, "logs": logs}
     finally:
         if started:
             acceptance.run("docker", "rm", "-f", container)
@@ -126,11 +132,17 @@ def test_b03_backend_integration(b03_pg):
     snapshot = create_snapshot(USER_A, PROJECT_A, "b03-service-v1", dsn)
     assert snapshot["source_revision"] >= 2
     assert snapshot["file_count"] >= 3
-    message_id = append_message(USER_A, PROJECT_A, "user", "Reopen café project", dsn)
+    message_id = append_message(USER_A, PROJECT_A, "Reopen café project", dsn)
     plan = approve_plan(USER_A, PROJECT_A, {"steps": ["restore", "continue"]}, dsn)
 
+    build_id = "eeeeeeee-5000-0000-0000-000000000003"
+    with psycopg.connect(b03_pg["owner_dsn"]) as conn:
+        conn.execute("DELETE FROM build.builds WHERE id = %s", (build_id,))
+        conn.execute(
+            "INSERT INTO build.builds (id, project_id, status) VALUES (%s, %s, 'pending')",
+            (build_id, PROJECT_A),
+        )
     with runtime_session(USER_A, dsn) as conn:
-        conn.execute("UPDATE build.builds SET source_snapshot_id = NULL WHERE id = %s", (BUILD_A,))
         assert conn.execute(
             "SELECT has_table_privilege(current_user, 'orchestration.project_messages', 'INSERT')"
         ).fetchone()[0] is True
@@ -143,7 +155,7 @@ def test_b03_backend_integration(b03_pg):
         assert conn.execute(
             "SELECT has_column_privilege(current_user, 'build.builds', 'source_snapshot_id', 'UPDATE')"
         ).fetchone()[0] is True
-    link_build(USER_A, BUILD_A, snapshot["id"], dsn)
+    link_build(USER_A, build_id, snapshot["id"], dsn)
 
     state = load_project_state(USER_A, PROJECT_A, dsn)
     assert any(item["content"] == "Reopen café project" for item in state["conversation"])
@@ -151,7 +163,7 @@ def test_b03_backend_integration(b03_pg):
     assert state["snapshot"]["id"] == snapshot["id"]
     with runtime_session(USER_A, dsn) as conn:
         linked = conn.execute(
-            "SELECT source_snapshot_id FROM build.builds WHERE id = %s", (BUILD_A,)
+            "SELECT source_snapshot_id FROM build.builds WHERE id = %s", (build_id,)
         ).fetchone()[0]
     assert str(linked) == snapshot["id"]
 
@@ -164,7 +176,7 @@ def test_b03_backend_integration(b03_pg):
 
     # Reopen, continue, then prove snapshot pinning after a later source edit.
     assert save_sources(USER_A, PROJECT_A, {"src/main.py": "print('updated')\n"}, 2, dsn) == 1
-    append_message(USER_A, PROJECT_A, "assistant", "Restored in fresh sandbox", dsn)
+    _record_message(USER_A, PROJECT_A, "assistant", "Restored in fresh sandbox", dsn)
     pinned = CaptureAdapter()
     restore_project(USER_A, PROJECT_A, pinned, snapshot["id"], dsn)
     assert pinned.payload["files"]["src/main.py"] == original["src/main.py"]
@@ -187,5 +199,97 @@ def test_b03_backend_integration(b03_pg):
     with pytest.raises(LookupError):
         load_project_state(USER_B, PROJECT_A, dsn)
     with pytest.raises(psycopg.Error):
-        append_message(USER_B, PROJECT_A, "user", "cross-workspace", dsn)
+        append_message(USER_B, PROJECT_A, "cross-workspace", dsn)
     print("B03: cross-workspace read and write denied under RLS")
+
+
+def test_b03_integrity_hardening(b03_pg):
+    dsn = b03_pg["dsn"]
+    for files in (
+        {"C:/app/main.py": "x"},
+        {"//server/share/main.py": "x"},
+        {"a.txt": "x", "a.txt/b.py": "y"},
+    ):
+        with pytest.raises(ValueError):
+            save_sources(USER_A, PROJECT_A, files, 90, dsn)
+
+    snapshot = create_snapshot(USER_A, PROJECT_A, "b03-integrity", dsn)
+    with psycopg.connect(b03_pg["owner_dsn"]) as conn:
+        conn.execute(
+            "UPDATE workspace.project_snapshots "
+            "SET manifest = jsonb_set(manifest, '{0,sha256}', to_jsonb(repeat('0', 64))) "
+            "WHERE id = %s",
+            (snapshot["id"],),
+        )
+    with pytest.raises(ValueError, match="integrity"):
+        restore_project(USER_A, PROJECT_A, CaptureAdapter(), snapshot["id"], dsn)
+
+    other = create_snapshot(USER_A, PROJECT_A, "b03-integrity-other", dsn)
+    build_id = "eeeeeeee-5000-0000-0000-000000000002"
+    with psycopg.connect(b03_pg["owner_dsn"]) as conn:
+        conn.execute("DELETE FROM build.builds WHERE id = %s", (build_id,))
+        conn.execute(
+            "INSERT INTO build.builds (id, project_id, status) VALUES (%s, %s, 'pending')",
+            (build_id, PROJECT_A),
+        )
+    link_build(USER_A, build_id, snapshot["id"], dsn)
+    with pytest.raises((LookupError, psycopg.Error)):
+        link_build(USER_A, build_id, other["id"], dsn)
+    with pytest.raises(psycopg.Error):
+        with runtime_session(USER_A, dsn) as conn:
+            conn.execute(
+                "UPDATE build.builds SET source_snapshot_id = %s WHERE id = %s",
+                (other["id"], build_id),
+            )
+    with pytest.raises(psycopg.Error):
+        with runtime_session(USER_A, dsn) as conn:
+            conn.execute(
+                "UPDATE build.builds SET source_snapshot_id = NULL WHERE id = %s", (build_id,)
+            )
+    print("B03.1: tampered hash, provenance rewrite and unsafe paths rejected")
+
+
+def test_b03_plan_revision_concurrency(b03_pg):
+    dsn = b03_pg["dsn"]
+    before = approve_plan(USER_A, PROJECT_A, {"step": "before"}, dsn)["revision"]
+
+    def submit(index):
+        return approve_plan(USER_A, PROJECT_A, {"step": index}, dsn)["revision"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        revisions = list(pool.map(submit, range(12)))
+    assert sorted(revisions) == list(range(before + 1, before + 13))
+    print(f"B03.1: 12 concurrent approvals allocated revisions {before + 1}-{before + 12}")
+
+
+def test_b03_authorization_hardening(b03_pg):
+    dsn = b03_pg["dsn"]
+    with pytest.raises(psycopg.Error):
+        with runtime_session(USER_B, dsn) as conn:
+            conn.execute(
+                "INSERT INTO orchestration.project_messages "
+                "(project_id, user_id, role, content) VALUES (%s, %s, 'user', 'impersonation')",
+                (PROJECT_A, USER_A),
+            )
+    with runtime_session(USER_A, dsn) as conn:
+        for table in ("orchestration.project_messages", "orchestration.project_plans",
+                      "workspace.project_snapshots"):
+            assert conn.execute(
+                "SELECT has_table_privilege(current_user, %s, 'UPDATE')", (table,)
+            ).fetchone()[0] is False
+            assert conn.execute(
+                "SELECT has_table_privilege(current_user, %s, 'DELETE')", (table,)
+            ).fetchone()[0] is False
+    with psycopg.connect(b03_pg["owner_dsn"]) as conn:
+        for table in ("orchestration.project_messages", "orchestration.project_plans",
+                      "workspace.project_snapshots"):
+            assert conn.execute(
+                "SELECT has_table_privilege('site_studio_readonly', %s, 'SELECT')", (table,)
+            ).fetchone()[0] is True
+            assert conn.execute(
+                "SELECT has_table_privilege('site_studio_readonly', %s, 'INSERT')", (table,)
+            ).fetchone()[0] is False
+            assert conn.execute(
+                "SELECT has_table_privilege('site_studio_worker', %s, 'SELECT')", (table,)
+            ).fetchone()[0] is False
+    print("B03.1: impersonation denied; append-only and role grants verified")

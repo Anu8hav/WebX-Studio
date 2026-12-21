@@ -21,6 +21,8 @@ PRESERVED = {
     "migrations/0003_rbac_rls.sql": "BBF705EC8B8E2C653C20EFC1224169A789C2B208BBCE3114FD41B213E5BF6FCD",
     "migrations/0004_privacy.sql": "10C41D332F95278DB4F6ACB0326888F519F3354AD0F4D0C61615352BA30ACAFE",
     "migrations/0005_security_final.sql": "0D3BF91ABEBBE8CB0279FC572E26CEEF0F67045AD3136DD61CC9BAD605E226D4",
+    "migrations/0006_backend_integration.sql": "7E5625A407F8ED2DF93802945706D0261E7546A2D00CB3B56754B4519C809D25",
+    "migrations/0007_backend_integrity.sql": "1511FB41F5AE83098A6A35E810C6E55669E135CE81D67A34DF6E65403D9A42B6",
 }
 
 
@@ -37,7 +39,7 @@ def verify_preserved_files():
         actual = hashlib.sha256((DB / path).read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
         if actual != expected:
             raise RuntimeError(f"Preservation checksum failed: {path}")
-    print("PASS: original schema and migrations 0001-0005 LF-canonical checksums")
+    print("PASS: original schema and migrations 0001-0007 LF-canonical checksums")
 
 
 def apply_sql_files(container, paths, logs):

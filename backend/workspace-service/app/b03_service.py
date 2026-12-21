@@ -52,7 +52,9 @@ def runtime_session(user_id: str, dsn: str | None = None):
 
 
 def _safe_path(path: str) -> str:
-    if not isinstance(path, str) or not path or "\\" in path or "\x00" in path:
+    # Colon covers Windows drive prefixes; double slash covers UNC paths.
+    if (not isinstance(path, str) or not path or "\\" in path or ":" in path
+            or "\x00" in path or path.startswith("//")):
         raise ValueError(f"unsafe source path: {path!r}")
     parts = path.split("/")
     if any(part in ("", ".", "..") for part in parts):
@@ -63,6 +65,42 @@ def _safe_path(path: str) -> str:
     if any(part.lower() in BLOCKED_DIRS for part in pure.parts):
         raise ValueError(f"unsafe source path: {path!r}")
     return pure.as_posix()
+
+
+def _validate_paths(paths) -> dict[str, str]:
+    safe: dict[str, str] = {}
+    validated: dict[str, str] = {}
+    for original in paths:
+        path = _safe_path(original)
+        key = path.casefold()
+        if any(key == old or key.startswith(old + "/") or old.startswith(key + "/")
+               for old in safe):
+            raise ValueError(f"conflicting source paths: {path!r}")
+        safe[key] = path
+        validated[original] = path
+    return validated
+
+
+def _validate_manifest(manifest) -> list[dict]:
+    if not isinstance(manifest, list):
+        raise ValueError("snapshot manifest must be a list")
+    paths = _validate_paths(
+        item.get("path") for item in manifest if isinstance(item, dict)
+    )
+    entries: list[dict] = []
+    for item in manifest:
+        original = item.get("path") if isinstance(item, dict) else None
+        if not isinstance(original, str) or original not in paths:
+            raise ValueError("invalid snapshot manifest entry")
+        revision = item.get("revision")
+        digest = item.get("sha256")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("invalid snapshot manifest revision")
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)):
+            raise ValueError("invalid snapshot manifest hash")
+        entries.append({"path": paths[original], "revision": revision, "sha256": digest})
+    return entries
 
 
 def _mime_type(path: str) -> str:
@@ -80,12 +118,15 @@ def _mime_type(path: str) -> str:
 def save_sources(user_id: str, project_id: str, files: dict[str, str], revision: int, dsn: str | None = None) -> int:
     if revision < 1:
         raise ValueError("revision must be positive")
+    safe_by_original = _validate_paths(files)
+    for original, content in files.items():
+        if not isinstance(content, str):
+            raise ValueError(f"source content must be text: {safe_by_original[original]}")
     saved = 0
     with runtime_session(user_id, dsn) as conn:
-        for original, content in sorted(files.items()):
-            path = _safe_path(original)
-            if not isinstance(content, str):
-                raise ValueError(f"source content must be text: {path}")
+        for original in sorted(safe_by_original, key=lambda item: safe_by_original[item]):
+            path = safe_by_original[original]
+            content = files[original]
             row = conn.execute(
                 "SELECT id FROM workspace.project_files WHERE project_id = %s AND file_path = %s",
                 (project_id, path),
@@ -112,7 +153,11 @@ def save_sources(user_id: str, project_id: str, files: dict[str, str], revision:
     return saved
 
 
-def append_message(user_id: str, project_id: str, role: str, content: str, dsn: str | None = None) -> str:
+def append_message(user_id: str, project_id: str, content: str, dsn: str | None = None) -> str:
+    return _record_message(user_id, project_id, "user", content, dsn)
+
+
+def _record_message(user_id: str, project_id: str, role: str, content: str, dsn: str | None = None) -> str:
     if role not in {"user", "assistant", "system"}:
         raise ValueError("invalid message role")
     if not content.strip():
@@ -130,6 +175,7 @@ def approve_plan(user_id: str, project_id: str, plan: dict, dsn: str | None = No
     if not isinstance(plan, dict) or not plan:
         raise ValueError("approved plan must be a non-empty object")
     with runtime_session(user_id, dsn) as conn:
+        conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (project_id,))
         revision = conn.execute(
             "SELECT COALESCE(MAX(revision), 0) + 1 FROM orchestration.project_plans WHERE project_id = %s",
             (project_id,),
@@ -153,7 +199,7 @@ def create_snapshot(user_id: str, project_id: str, label: str, dsn: str | None =
             "WHERE f.project_id = %s",
             (project_id,),
         ).fetchone()[0]
-        manifest = [
+        manifest = _validate_manifest([
             {
                 "path": row[0],
                 "revision": row[1],
@@ -168,7 +214,7 @@ def create_snapshot(user_id: str, project_id: str, label: str, dsn: str | None =
                 "WHERE f.project_id = %s ORDER BY f.file_path",
                 (project_id,),
             ).fetchall()
-        ]
+        ])
         row = conn.execute(
             "INSERT INTO workspace.project_snapshots "
             "(project_id, label, source_revision, manifest, created_by) "
@@ -254,7 +300,7 @@ def restore_project(
                 "id": str(row[0]), "label": row[1], "source_revision": row[2],
                 "manifest": row[3], "created_at": row[4],
             }
-        for item in snapshot["manifest"]:
+        for item in _validate_manifest(snapshot["manifest"]):
             content = conn.execute(
                 "SELECT r.content FROM workspace.file_revisions r "
                 "JOIN workspace.project_files f ON f.id = r.file_id "
@@ -264,6 +310,8 @@ def restore_project(
             ).fetchone()
             if content is None:
                 raise LookupError(f"source revision missing: {item['path']}")
+            if sha256(content[0].encode("utf-8")).hexdigest() != item["sha256"]:
+                raise ValueError(f"snapshot integrity mismatch: {item['path']}")
             files[item["path"]] = content[0]
     payload = {
         "project_id": project_id,

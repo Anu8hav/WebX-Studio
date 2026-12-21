@@ -24,7 +24,7 @@ INSERT INTO orchestration.project_plans (project_id, revision, plan, approved_by
           'aaaaaaaa-0002-0000-0000-000000000002');
 INSERT INTO workspace.project_snapshots (project_id, label, source_revision, manifest, created_by)
   VALUES ('aaaaaaaa-2000-0000-0000-000000000001', 'b03-sql', 1,
-          '[{"path":"a.txt","revision":1}]'::jsonb,
+          '[{"path":"a.txt","revision":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]'::jsonb,
           'aaaaaaaa-0002-0000-0000-000000000002');
 UPDATE build.builds b
   SET source_snapshot_id = s.id
