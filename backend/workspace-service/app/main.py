@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 import logging
 import threading
 import time
@@ -7,7 +9,7 @@ from uuid import UUID
 import bcrypt
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Header, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -19,6 +21,10 @@ from app.b03_service import (
     SnapshotIntegrityError,
     read_snapshot_files,
     read_snapshot_manifest,
+)
+from app import integration_service as integration
+from app.contracts import (
+    AssignmentProof, StopProof, PlanDecision, PreviewStart, CommandAck, RunView, EventPage, PreviewView,
 )
 from app.config import get_settings
 from app.contracts import (
@@ -41,7 +47,6 @@ from app.service_auth import (
     reject_mixed_credentials,
 )
 from app.delegation_service import (
-    create_run_for_delegation,
     issue_initial_delegation,
     renew_delegation,
     reassign_run,
@@ -56,7 +61,7 @@ from app.auth_service import (
 )
 from app.b06_service import (
     bootstrap_workspace,
-    create_project as b06_create_project,
+    list_projects as load_projects,
     get_project as b06_get_project,
     reopen_project as b06_reopen_project,
     update_project as b06_update_project,
@@ -86,7 +91,29 @@ logging.basicConfig(
 )
 logger = logging.getLogger("workspace-service")
 
+
+@asynccontextmanager
+async def lifespan(_):
+    async def poll():
+        while True:
+            try:
+                await asyncio.to_thread(integration.dispatch_due, _dispatch_run)
+            except Exception:
+                logger.warning("Agent dispatcher unavailable")
+            await asyncio.sleep(2)
+
+    cfg = get_settings()
+    worker = asyncio.create_task(poll()) if cfg.agent_service_url and cfg.runtime_database_dsn else None
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+
 app = FastAPI(
+    lifespan=lifespan,
     dependencies=[Depends(reject_mixed_credentials)],
     title=settings.app_name,
     description=settings.app_description,
@@ -99,25 +126,12 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key", "X-Delegation"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
 )
 
 basic_auth = HTTPBasic(auto_error=False)
 _failed_attempts: dict[str, deque[float]] = defaultdict(deque)
 _attempt_lock = threading.Lock()
-
-PROJECT_COLUMNS = (
-    "id",
-    "workspace_id",
-    "created_by",
-    "name",
-    "description",
-    "framework",
-    "status",
-    "created_at",
-    "updated_at",
-)
-
 
 def clear_attempts(key: str) -> None:
     with _attempt_lock:
@@ -163,25 +177,20 @@ def lookup_credentials(email: str, dsn: str) -> tuple[str, str] | None:
     return str(row[0]), row[1]
 
 
-def load_projects(user_id: str, dsn: str | None = None) -> list[dict]:
-    with runtime_session(user_id, dsn) as conn:
-        rows = conn.execute(
-            "SELECT id, workspace_id, created_by, name, description, framework, "
-            "status, created_at, updated_at FROM workspace.projects "
-            "ORDER BY updated_at DESC, id"
-        ).fetchall()
-    return [dict(zip(PROJECT_COLUMNS, row)) for row in rows]
-
-
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(_: Request, __: RequestValidationError) -> JSONResponse:
     logger.warning("request validation failed")
     return JSONResponse(status_code=422, content={"detail": "Invalid request"})
 
 
+@app.exception_handler(DatabaseUnavailable)
+async def unavailable_handler(_: Request, __: DatabaseUnavailable) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
+
+
 @app.exception_handler(Exception)
 async def unhandled_error_handler(_: Request, __: Exception) -> JSONResponse:
-    logger.exception("unhandled error")
+    logger.error("unhandled error")
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
@@ -212,6 +221,8 @@ def list_projects(
         logger.warning("database configuration rejected: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc))
 
+    if request.headers.get("authorization", "").startswith("Bearer "):
+        return load_projects(get_current_user(request), runtime_dsn)
     denied = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid credentials",
@@ -351,18 +362,7 @@ async def get_project_files_batch(
     _: None = Depends(verify_internal_service_key),
 ) -> JSONResponse:
     project_id = _canonical_id(project_id)
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > MAX_BATCH_REQUEST_BYTES:
-            raise HTTPException(status_code=413, detail="Request too large")
-        chunks.append(chunk)
-    raw = b"".join(chunks)
-    try:
-        payload = BatchFilesRequest.model_validate_json(raw)
-    except ValidationError:
-        raise HTTPException(status_code=422, detail="Invalid request") from None
+    payload = await _batch_body(request)
     revision_id = str(payload.revision_id)
     if identity.project_id != project_id or identity.base_revision != revision_id:
         raise _source_not_found()
@@ -380,10 +380,64 @@ async def get_project_files_batch(
         )
     except (LookupError, PayloadTooLargeError, SnapshotIntegrityError, DatabaseUnavailable, ValueError) as exc:
         raise _read_failure(exc) from None
+    return _batch_response(files)
+
+
+def _batch_response(files):
     response = JSONResponse(content={"files": files})
     if len(response.body) > MAX_BATCH_RESPONSE_BYTES:
         raise HTTPException(status_code=413, detail="Response too large")
     return response
+
+
+async def _batch_body(request: Request) -> BatchFilesRequest:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BATCH_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Request too large")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    try:
+        return BatchFilesRequest.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Invalid request") from None
+
+
+@app.get("/workspaces", response_model=list[WorkspaceResponse])
+def list_workspaces(user_id: str = Depends(get_current_user)):
+    with runtime_session(user_id, _runtime_dsn()) as conn:
+        rows = conn.execute("SELECT id::text,name,description,owner_id::text,created_at,updated_at "
+                            "FROM workspace.workspaces WHERE app.is_member(id) ORDER BY updated_at DESC,id").fetchall()
+    return [dict(zip(WorkspaceResponse.model_fields, row)) for row in rows]
+
+
+@app.get("/projects/{project_id}/source")
+def user_source(project_id: UUID, revision_id: UUID | None = None, active_file: str | None = None,
+                user_id: str = Depends(get_current_user)):
+    project = b06_get_project(user_id, str(project_id), _runtime_dsn())
+    revision = str(revision_id) if revision_id else project["snapshot_id"]
+    if not revision:
+        raise _source_not_found()
+    try:
+        return read_snapshot_manifest(user_id, str(project_id), revision, project["workspace_id"],
+                                      None, revision, active_file, _runtime_dsn())
+    except (LookupError, PayloadTooLargeError, SnapshotIntegrityError, DatabaseUnavailable, ValueError) as exc:
+        raise _read_failure(exc) from None
+
+
+@app.post("/projects/{project_id}/source/batch")
+def user_batch(project_id: UUID, user_id: str = Depends(get_current_user),
+               payload: BatchFilesRequest = Depends(_batch_body)):
+    project = b06_get_project(user_id, str(project_id), _runtime_dsn())
+    revision = str(payload.revision_id)
+    try:
+        return _batch_response(read_snapshot_files(user_id, str(project_id), revision, payload.paths,
+                               project["workspace_id"], None, revision, _runtime_dsn()))
+    except (LookupError, PayloadTooLargeError, SnapshotIntegrityError, DatabaseUnavailable, ValueError) as exc:
+        raise _read_failure(exc) from None
+
 
 
 # ---------------------------------------------------------------------------
@@ -496,8 +550,12 @@ def _dispatch_run(ctx, secret, prompt):
                 json={"run_id": ctx["run_id"], "project_id": ctx["project_id"],
                       "base_revision": ctx["base_revision"], "prompt": prompt,
                       "run_authorization_grant": secret})
+            if result.status_code in {401,403,409,422}:
+                raise HTTPException(result.status_code, "Agent rejected dispatch")
             result.raise_for_status()
-    except httpx.HTTPError:
+            if result.status_code != 202 or result.json().get("run_id") != ctx["run_id"]:
+                raise ValueError
+    except (ValueError, AttributeError, httpx.HTTPError):
         raise HTTPException(503, "Agent dispatch failed; resume the authorized run") from None
 
 
@@ -515,27 +573,26 @@ def _notify_agent_approval(run_id):
         logger.warning("Agent approval notification deferred")
 
 
+def request_key(idempotency_key: str = Header(min_length=8, max_length=128)):
+    if not idempotency_key.strip():
+        raise HTTPException(422, "Invalid request")
+    return idempotency_key
+
+
 @app.post("/projects/{project_id}/runs", status_code=202)
-def create_authorized_run(project_id: str, body: CreateRunRequest,
-                          user_id: str = Depends(get_current_user)):
+def create_authorized_run(project_id: UUID, body: CreateRunRequest, user_id: str = Depends(get_current_user),
+                          key: str = Depends(request_key)):
     cfg = get_settings()
     if not cfg.agent_service_url or not cfg.internal_service_key:
         raise HTTPException(503, "Agent dispatch unavailable")
-    ctx, secret = create_run_for_delegation(user_id=user_id, project_id=project_id,
-                                          prompt=body.prompt, settings=cfg, dsn=_runtime_dsn())
-    # Returning only public identifiers keeps capabilities out of browser clients.
-    try:
-        _dispatch_run(ctx, secret, body.prompt)
-        dispatched = True
-    except HTTPException:
-        dispatched = False
-    return {k: ctx[k] for k in ("run_id", "project_id", "workspace_id", "base_revision")} | {"dispatched": dispatched}
+    return integration.run_create(user_id, str(project_id), key, body.prompt, _dispatch_run)
 
 
 @app.post("/projects/{project_id}/runs/{run_id}/resume", status_code=202)
 def resume_authorized_run(project_id: str, run_id: str, user_id: str = Depends(get_current_user)):
     ctx, secret, prompt = reassign_run(user_id, project_id, run_id, _runtime_dsn())
-    _dispatch_run(ctx, secret, prompt)
+    if not integration.send_run(ctx, secret, prompt, _dispatch_run):
+        raise HTTPException(503, "Dispatch failed")
     return {"run_id": ctx["run_id"], "dispatched": True}
 
 
@@ -547,16 +604,70 @@ def issue_delegation_route(body: DelegationRequest, service: str = Depends(verif
         run_authorization_grant=body.run_authorization_grant, settings=get_settings(), dsn=_runtime_dsn())
 
 
-@app.get("/projects/{project_id}/runs/{run_id}")
-def user_run_state(project_id: str, run_id: str, user_id: str = Depends(get_current_user)):
-    with runtime_session(user_id, _runtime_dsn()) as conn:
-        row = conn.execute("SELECT status,base_revision_id,approval_candidate_id FROM orchestration.agent_runs "
-            "WHERE id=%s AND project_id=%s AND user_id=%s",
-            (_canonical_id(run_id), _canonical_id(project_id), user_id)).fetchone()
-    if row is None:
-        raise HTTPException(404, "Run not found")
-    return {"run_id": run_id, "status": row[0], "base_revision": str(row[1]),
-            "candidate_id": str(row[2]) if row[2] else None}
+RUN = "/projects/{project_id}/runs/{run_id}"
+
+
+@app.get(RUN, response_model=RunView, response_model_exclude_unset=True)
+def user_run_state(project_id: UUID, run_id: UUID, user_id: str = Depends(get_current_user)):
+    return integration.run_view(user_id, str(project_id), str(run_id))
+
+
+def authorized_run(project_id: UUID, run_id: UUID, user_id: str = Depends(get_current_user)):
+    with runtime_session(user_id) as conn:
+        return integration.load_run(conn, user_id, str(project_id), str(run_id))
+
+
+@app.get(RUN + "/events", response_model=EventPage)
+def run_events(after: int = Query(0, ge=0, le=2**63-1), limit: int = Query(100, ge=1, le=100),
+               run=Depends(authorized_run)):
+    data = integration.observation(run, after, limit)
+    return {"events": data["events"], "next_after": data["next_after"]}
+
+
+@app.post(RUN + "/plan-approval", status_code=202, response_model=CommandAck)
+def decide_plan(project_id: UUID, run_id: UUID, body: PlanDecision,
+                user: str = Depends(get_current_user), key: str = Depends(request_key)):
+    return integration.enqueue(user,str(project_id),str(run_id),key,"plan_approval",body.model_dump(mode="json"))
+
+
+@app.post(RUN + "/preview/start", status_code=202, response_model=CommandAck)
+def start_preview(project_id: UUID, run_id: UUID, body: PreviewStart,
+                  user: str = Depends(get_current_user), key: str = Depends(request_key)):
+    return integration.enqueue(user,str(project_id),str(run_id),key,"preview_start",body.model_dump(mode="json"))
+
+
+async def empty_body(request: Request):
+    async for chunk in request.stream():
+        if chunk:
+            raise HTTPException(422, "Invalid request")
+
+
+@app.post(RUN + "/preview/stop", status_code=202, response_model=CommandAck, dependencies=[Depends(empty_body)])
+def stop_preview(project_id: UUID, run_id: UUID, user: str = Depends(get_current_user),
+                 key: str = Depends(request_key)):
+    return integration.enqueue(user,str(project_id),str(run_id),key,"preview_stop",{})
+
+
+@app.post(RUN + "/cancel", status_code=202, response_model=CommandAck, dependencies=[Depends(empty_body)])
+def cancel_authorized_run(project_id: UUID, run_id: UUID, user: str = Depends(get_current_user),
+                          key: str = Depends(request_key)):
+    return integration.enqueue(user,str(project_id),str(run_id),key,"cancel",{})
+
+
+@app.get(RUN + "/preview/status", response_model=PreviewView)
+def preview_status(run=Depends(authorized_run)):
+    return integration.preview_read(run, "status")
+
+
+@app.get(RUN + "/preview/url")
+def preview_url(run=Depends(authorized_run)):
+    return JSONResponse(integration.preview_read(run, "url"), headers={"Cache-Control":"no-store"})
+
+
+@app.post("/internal/runs/{run_id}/commands/{command_id}/verify")
+def verify_command(run_id: UUID, command_id: UUID, body: AssignmentProof | StopProof,
+                   service: str = Depends(verify_internal_service_key)):
+    return integration.verify(str(run_id), str(command_id), service, body.model_dump())
 
 
 @app.get("/projects/{project_id}/candidates/{candidate_id}")
@@ -570,19 +681,6 @@ def inspect_candidate(project_id: str, candidate_id: str, user_id: str = Depends
     return {"candidate_id": str(row[0]), "run_id": str(row[1]), "base_revision": str(row[2]),
             "source_hash": row[3], "files": row[4], "committed": row[5],
             "revision_id": str(row[6]) if row[6] else None}
-
-
-@app.post("/projects/{project_id}/runs/{run_id}/cancel")
-def cancel_authorized_run(project_id: str, run_id: str, user_id: str = Depends(get_current_user)):
-    with runtime_session(user_id, _runtime_dsn()) as conn:
-        row = conn.execute("UPDATE orchestration.agent_runs SET status='cancelled' "
-            "WHERE id=%s AND project_id=%s AND user_id=%s "
-            "AND status IN ('pending','running','awaiting_user_approval') RETURNING id",
-            (_canonical_id(run_id), _canonical_id(project_id), user_id)).fetchone()
-        if row is None:
-            raise HTTPException(409, "Run unavailable or inactive")
-        conn.execute("UPDATE orchestration.run_delegation_grants SET revoked_at=now() WHERE run_id=%s", (run_id,))
-    return {"run_id": run_id, "status": "cancelled"}
 
 
 @app.post("/internal/delegations/renew")
@@ -601,13 +699,10 @@ def service_run_state(run_id: str, body: RunStateRequest, service: str = Depends
 
 @app.post("/projects", response_model=ProjectResponse)
 def create_project_route(
-    body: CreateProjectRequest, user_id: str = Depends(get_current_user)
+    body: CreateProjectRequest, user_id: str = Depends(get_current_user), key: str = Depends(request_key)
 ) -> ProjectResponse:
     try:
-        return b06_create_project(
-            user_id, body.workspace_id, body.name, body.description,
-            body.framework, _runtime_dsn(),
-        )
+        return integration.project_create(user_id, key, body.model_dump())
     except psycopg.Error as exc:
         raise _write_failure(exc) from None
 
@@ -688,4 +783,3 @@ def commit_revision_route(
         raise _write_failure(exc) from None
     _notify_agent_approval(body.run_id)
     return result
-

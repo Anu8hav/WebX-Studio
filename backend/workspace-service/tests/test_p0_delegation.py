@@ -32,6 +32,11 @@ def case(b056_pg, monkeypatch):
         monkeypatch.setenv(key, value)
     get_settings.cache_clear()
     captured = {}
+
+    def unavailable(*args):
+        raise HTTPException(503, "Mock agent unavailable")
+
+    monkeypatch.setattr(main.integration, "agent", unavailable)
     monkeypatch.setattr(main, "_dispatch_run", lambda ctx, secret, prompt: captured.update(ctx=ctx, secret=secret))
     monkeypatch.setattr(main, "_notify_agent_approval", lambda run_id: captured.update(notified=run_id))
     api = TestClient(main.app)
@@ -39,7 +44,7 @@ def case(b056_pg, monkeypatch):
         email = conn.execute("SELECT email FROM workspace.users WHERE id=%s", (USER_A,)).fetchone()[0]
     login = api.post("/auth/login", json={"email": email, "password": PASSWORD_A})
     assert login.status_code == 200, login.text
-    user = {"Authorization": "Bearer " + login.json()["access_token"]}
+    user = {"Idempotency-Key": str(uuid4()), "Authorization": "Bearer " + login.json()["access_token"]}
     ws = api.post("/workspaces", headers=user, json={"name": "P0 acceptance"}).json()["id"]
     project = api.post("/projects", headers=user, json={"workspace_id": ws, "name": "P0"}).json()
     created = api.post(f"/projects/{project['id']}/runs", headers=user, json={"prompt": "Build an accessible item manager"})
@@ -189,6 +194,8 @@ def test_candidate_binding_hash_conflict_and_explicit_user_commit(case):
     assert c["api"].patch(commit_url, json=approval).status_code == 401
     assert c["api"].patch(commit_url, json=approval | {"approved": False}, headers=c["user"]).status_code == 403
     assert c["api"].patch(commit_url, json=approval, headers=c["user"]).status_code == 409
+    assert c["api"].post(f"/internal/runs/{payload['run_id']}/state", headers=c["service"],
+        json={"run_authorization_grant": c["request"]["run_authorization_grant"], "status":"running"}).json()["status"] == "running"
     assert c["api"].post(f"/internal/runs/{payload['run_id']}/state", headers=c["service"], json={
         "run_authorization_grant": c["request"]["run_authorization_grant"], "status": "awaiting_user_approval",
         "candidate_id": candidate, "source_hash": payload["source_hash"]}).status_code == 200
@@ -216,6 +223,8 @@ def test_stale_candidate_and_revision_conflict(case):
     assert c["api"].post(f"/projects/{project}/candidates", headers=headers(c), json=payload).status_code == 409
     state = {"run_authorization_grant": c["request"]["run_authorization_grant"], "status": "awaiting_user_approval",
              "candidate_id": result.json()["candidate_id"], "source_hash": payload["source_hash"]}
+    assert c["api"].post(f"/internal/runs/{payload['run_id']}/state", headers=c["service"],
+        json={"run_authorization_grant": c["request"]["run_authorization_grant"], "status":"running"}).json()["status"] == "running"
     assert c["api"].post(f"/internal/runs/{payload['run_id']}/state", headers=c["service"], json=state).status_code == 200
     approval = dict(project_id=project, expected_revision=payload["base_revision"], run_id=payload["run_id"],
                     source_hash=payload["source_hash"], candidate_id=result.json()["candidate_id"], approved=True)
@@ -226,7 +235,7 @@ def test_user_cancel_revokes_read_renew_and_resume(case):
     c = case
     project, run = c["ctx"]["project_id"], c["ctx"]["run_id"]
     assert c["api"].get(f"/projects/{project}/runs/{run}", headers=c["user"]).json()["status"] == "pending"
-    assert c["api"].post(f"/projects/{project}/runs/{run}/cancel", headers=c["user"]).status_code == 200
+    assert c["api"].post(f"/projects/{project}/runs/{run}/cancel", headers=c["user"]).status_code == 202
     assert read(c).status_code == 401
     assert c["api"].post("/internal/delegations/renew", headers=c["service"], json={
         "run_id": run, "refresh_token": c["token"]["refresh_token"]}).status_code == 401

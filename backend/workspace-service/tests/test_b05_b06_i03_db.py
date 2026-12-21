@@ -49,7 +49,7 @@ def bearer(token):
 
 
 def api_client():
-    return TestClient(main.app)
+    return TestClient(main.app, headers={"Idempotency-Key": secrets.token_hex(16)})
 
 
 @pytest.fixture(scope="module")
@@ -308,7 +308,7 @@ def test_project_creation_is_idempotent_and_atomic(configured):
     a = api.post("/projects", json=body, headers=headers)
     b = api.post("/projects", json=body, headers=headers)
     assert a.status_code == 200 and b.status_code == 200
-    assert a.json()["id"] != b.json()["id"]  # distinct projects (no client id)
+    assert a.json()["id"] == b.json()["id"]
 
 
 def test_workspace_membership_isolation(configured):

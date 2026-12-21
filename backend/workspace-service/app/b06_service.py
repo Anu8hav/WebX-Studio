@@ -4,7 +4,8 @@ All writes run inside one runtime transaction under the authenticated identity
 and RLS. Workspace bootstrap creates the workspace, the owner membership and
 optionally the first project with an initial empty snapshot atomically.
 """
-from datetime import datetime, timezone
+from contextlib import nullcontext
+from app.contracts import compute_source_hash_from_entries
 from hashlib import sha256
 from uuid import UUID
 
@@ -46,7 +47,7 @@ def bootstrap_workspace(user_id: str, name: str, description: str | None,
 
 def create_project(user_id: str, workspace_id: str, name: str,
                    description: str | None, framework: str | None,
-                   dsn: str | None = None) -> dict:
+                   dsn: str | None = None, *, connection=None) -> dict:
     """Create a project plus an initial empty source snapshot, atomically.
 
     Returns real project and revision (snapshot) identifiers.
@@ -55,7 +56,7 @@ def create_project(user_id: str, workspace_id: str, name: str,
     workspace_id = _canonical_id(workspace_id)
     if not name.strip():
         raise HTTPException(status_code=422, detail="Invalid request")
-    with runtime_session(user_id, dsn) as conn:
+    with (nullcontext(connection) if connection else runtime_session(user_id, dsn)) as conn:
         conn.execute(
             "SELECT pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (workspace_id,)
         )
@@ -84,35 +85,29 @@ def create_project(user_id: str, workspace_id: str, name: str,
     }
 
 
-def list_projects(user_id: str, dsn: str | None = None) -> list[dict]:
-    with runtime_session(user_id, dsn) as conn:
-        rows = conn.execute(
-            "SELECT id, workspace_id, created_by, name, description, framework, "
-            "status, created_at, updated_at FROM workspace.projects "
-            "ORDER BY updated_at DESC, id"
-        ).fetchall()
-    return [
-        {"id": str(r[0]), "workspace_id": str(r[1]), "created_by": str(r[2]),
-         "name": r[3], "description": r[4], "framework": r[5], "status": r[6],
-         "created_at": r[7], "updated_at": r[8]} for r in rows
-    ]
+
+def list_projects(user_id: str, dsn=None, *, project_id=None, connection=None) -> list[dict]:
+    with (nullcontext(connection) if connection else runtime_session(user_id, dsn)) as conn:
+        rows = conn.execute("""
+            SELECT p.id::text,p.workspace_id::text,p.created_by::text,p.name,p.description,
+                   p.framework,p.status,p.created_at,p.updated_at,s.id::text,s.source_revision,s.manifest
+            FROM workspace.projects p LEFT JOIN LATERAL (
+                SELECT id,source_revision,manifest FROM workspace.project_snapshots
+                WHERE project_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1
+            ) s ON true WHERE app.is_member(p.workspace_id)
+            AND (%s::uuid IS NULL OR p.id=%s) ORDER BY p.updated_at DESC,p.id
+        """, (project_id, project_id)).fetchall()
+    keys = ("id","workspace_id","created_by","name","description","framework","status",
+            "created_at","updated_at","snapshot_id","source_revision")
+    return [dict(zip(keys, row), source_hash=compute_source_hash_from_entries(row[-1])
+                 if row[-1] is not None else None) for row in rows]
 
 
-def get_project(user_id: str, project_id: str, dsn: str | None = None) -> dict:
-    project_id = _canonical_id(project_id)
-    with runtime_session(user_id, dsn) as conn:
-        row = conn.execute(
-            "SELECT id, workspace_id, created_by, name, description, framework, "
-            "status, created_at, updated_at FROM workspace.projects WHERE id = %s",
-            (project_id,),
-        ).fetchone()
-    if row is None:
+def get_project(user_id: str, project_id: str, dsn=None, *, connection=None) -> dict:
+    rows = list_projects(user_id, dsn, project_id=_canonical_id(project_id), connection=connection)
+    if not rows:
         raise _NOT_FOUND
-    return {
-        "id": str(row[0]), "workspace_id": str(row[1]), "created_by": str(row[2]),
-        "name": row[3], "description": row[4], "framework": row[5], "status": row[6],
-        "created_at": row[7], "updated_at": row[8],
-    }
+    return rows[0]
 
 
 def update_project(user_id: str, project_id: str, name: str | None,

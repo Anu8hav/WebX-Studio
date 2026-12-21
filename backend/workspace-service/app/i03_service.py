@@ -17,6 +17,7 @@ from app.contracts import (
     CandidateSnapshotPayload,  # noqa: F401  kept for contract alignment
     CommitRevisionRequest,     # noqa: F401  kept for contract alignment
     CommitRevisionResult,
+    MAX_PATH_LENGTH,
     compute_source_hash,
 )
 from app.database import runtime_session
@@ -52,6 +53,8 @@ def _validate_candidate_files(files) -> list[dict]:
         if not isinstance(content, str):
             raise HTTPException(status_code=422, detail="Invalid request")
         path = safe_by_original[item["path"]]
+        if len(path) > MAX_PATH_LENGTH:
+            raise HTTPException(422, "Invalid request")
         digest = sha256(content.encode("utf-8")).hexdigest()
         size = len(content.encode("utf-8"))
         total += size
@@ -92,7 +95,7 @@ def create_candidate(user_id: str, project_id: str, payload: dict,
             raise _NOT_FOUND
         run = conn.execute(
             "SELECT id,base_revision_id,status FROM orchestration.agent_runs WHERE id = %s AND project_id = %s "
-            "AND user_id = %s",
+            "AND user_id = %s FOR UPDATE",
             (run_id, project_id, user_id),
         ).fetchone()
         if run is None:
@@ -109,6 +112,14 @@ def create_candidate(user_id: str, project_id: str, payload: dict,
                             "ORDER BY created_at DESC,id DESC LIMIT 1", (project_id,)).fetchone()
         if head is None or str(head[0]) != base_revision:
             raise _CONFLICT
+        # A resumed verification can arrive after persistence but before its checkpoint.
+        existing = conn.execute(
+            "SELECT id FROM workspace.candidate_snapshots WHERE run_id=%s AND project_id=%s "
+            "AND created_by=%s AND base_revision=%s AND source_hash=%s AND NOT committed LIMIT 1",
+            (run_id, project_id, user_id, base_revision, computed_hash),
+        ).fetchone()
+        if existing:
+            return {"candidate_id": str(existing[0])}
         row = conn.execute(
             "INSERT INTO workspace.candidate_snapshots "
             "(project_id, base_revision, run_id, source_hash, files, "

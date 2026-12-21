@@ -65,12 +65,12 @@ def _assignment(conn, ctx):
     return secret
 
 
-def create_run_for_delegation(*, user_id, project_id, prompt, settings, dsn=None):
+def create_run_for_delegation(*, user_id, project_id, prompt, settings, dsn=None, connection=None):
     user_id, project_id = _canonical_id(user_id), _canonical_id(project_id)
     service = settings.internal_service_identity
     if service not in {s.strip() for s in settings.delegation_authorized_services.split(",")}:
         deny()
-    with runtime_session(user_id, dsn) as conn:
+    with (nullcontext(connection) if connection else runtime_session(user_id, dsn)) as conn:
         project = conn.execute("SELECT workspace_id FROM workspace.projects WHERE id=%s AND status='active'",
                                (project_id,)).fetchone()
         if project is None:
@@ -102,6 +102,13 @@ def reassign_run(user_id, project_id, run_id, dsn=None):
             raise HTTPException(409, "Run is not active")
         conn.execute("UPDATE orchestration.run_delegation_grants SET revoked_at=now() WHERE run_id=%s", (run_id,))
         secret = _assignment(conn, ctx)
+        conn.execute("""UPDATE orchestration.integration_commands SET assignment_id=g.id,
+                        due_at=CASE WHEN kind='dispatch' THEN now()+interval '30 seconds' ELSE now() END,
+                        attempts=CASE WHEN kind='dispatch' THEN 0 ELSE attempts END,status='pending'
+                        FROM orchestration.run_delegation_grants g
+                        WHERE integration_commands.run_id=%s AND g.secret_hash=%s
+                        AND (kind='dispatch' OR (status='pending' AND kind IN ('plan_approval','preview_start')))""",
+                     (run_id, _hash_secret(secret)))
         prompt = conn.execute("SELECT prompt FROM orchestration.agent_runs WHERE id=%s", (run_id,)).fetchone()[0]
     return ctx, secret, prompt
 
@@ -201,16 +208,24 @@ def run_service_state(run_id, secret, service, new_status=None, dsn=None, *, can
         if proof is None:
             deny()
         if new_status:
-            if ctx["status"] not in ACTIVE | {"awaiting_user_approval"} or new_status not in {"running", "awaiting_user_approval", "cancelled", "failed"}:
+            edges = {"pending": {"running","cancelled","failed"},
+                     "running": {"running","awaiting_user_approval","cancelled","failed"},
+                     "awaiting_user_approval": {"cancelled","failed"}}
+            if new_status not in edges.get(ctx["status"], set()):
                 raise HTTPException(409, "Invalid run transition")
             if new_status == "awaiting_user_approval":
                 candidate = conn.execute("SELECT id FROM workspace.candidate_snapshots WHERE id=%s "
-                    "AND run_id=%s AND project_id=%s AND base_revision=%s AND source_hash=%s AND NOT committed",
+                    "AND run_id=%s AND project_id=%s AND base_revision=%s AND source_hash=%s AND NOT committed "
+                    "AND created_by=app.current_user_id()",
                     (candidate_id, run_id, ctx["project_id"], ctx["base_revision"], source_hash)).fetchone()
                 if candidate is None:
                     raise HTTPException(409, "Verified candidate binding required")
             conn.execute("UPDATE orchestration.agent_runs SET status=%s,approval_candidate_id=%s WHERE id=%s",
                          (new_status, candidate_id if new_status == "awaiting_user_approval" else None, run_id))
+            ctx["status"] = new_status
+            if new_status in {"cancelled", "failed"}:
+                conn.execute("UPDATE orchestration.run_delegation_grants SET revoked_at=now(),terminal_revocation=true "
+                             "WHERE run_id=%s AND revoked_at IS NULL", (run_id,))
         rows = conn.execute(
             "SELECT id,source_hash,base_revision,committed_revision_id FROM workspace.candidate_snapshots "
             "WHERE run_id=%s AND committed=true", (run_id,),

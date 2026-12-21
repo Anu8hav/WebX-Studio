@@ -365,7 +365,7 @@ def _verify_read_context(
     user_id: str,
     project_id: str,
     workspace_id: str,
-    run_id: str,
+    run_id: str | None,
 ) -> None:
     project = conn.execute(
         "SELECT workspace_id FROM workspace.projects WHERE id = %s", (project_id,)
@@ -379,7 +379,7 @@ def _verify_read_context(
         (workspace_id, user_id),
     ).fetchone() is None:
         raise LookupError("source snapshot not available")
-    if conn.execute(
+    if run_id is not None and conn.execute(
         "SELECT 1 FROM orchestration.agent_runs "
         "WHERE id = %s AND project_id = %s AND user_id = %s",
         (run_id, project_id, user_id),
@@ -398,6 +398,8 @@ def _load_snapshot_entries(conn, project_id: str, revision_id: str) -> list[dict
         entries = _validate_manifest(row[0])
     except (TypeError, ValueError):
         raise SnapshotIntegrityError("invalid snapshot manifest") from None
+    for item in entries:
+        _check_path_length(item["path"])
     if len(entries) > MAX_MANIFEST_FILES:
         raise PayloadTooLargeError("snapshot too large")
     return entries
@@ -432,7 +434,7 @@ def read_snapshot_manifest(
     project_id: str,
     revision_id: str,
     workspace_id: str,
-    run_id: str,
+    run_id: str | None,
     base_revision: str,
     active_file: str | None = None,
     dsn: str | None = None,
@@ -456,7 +458,7 @@ def read_snapshot_manifest(
             user_id=user_id,
             project_id=project_id,
             workspace_id=str(UUID(str(workspace_id))),
-            run_id=str(UUID(str(run_id))),
+            run_id=str(UUID(str(run_id))) if run_id is not None else None,
         )
         entries = _load_snapshot_entries(conn, project_id, revision_id)
         contents = _load_pinned_contents(conn, project_id, entries)
@@ -486,7 +488,7 @@ def read_snapshot_files(
     revision_id: str,
     paths: list[str],
     workspace_id: str,
-    run_id: str,
+    run_id: str | None,
     base_revision: str,
     dsn: str | None = None,
     *, delegation=None,
@@ -511,7 +513,7 @@ def read_snapshot_files(
             user_id=user_id,
             project_id=project_id,
             workspace_id=str(UUID(str(workspace_id))),
-            run_id=str(UUID(str(run_id))),
+            run_id=str(UUID(str(run_id))) if run_id is not None else None,
         )
         entries = _load_snapshot_entries(conn, project_id, revision_id)
         by_path = {item["path"]: item for item in entries}
