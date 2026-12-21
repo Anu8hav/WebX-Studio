@@ -1,6 +1,6 @@
 # Site Studio development handoff
 
-Updated 2026-12-21. Branch: `feat/backend-api`. Expected baseline: `fdaec1ba6a8cc456a25e9f7c7b3166f4c0f3ddd6`. B03.1 development checkpoint follows that baseline. No push, merge, branch change or persistent development DB migration.
+Updated 2026-12-21 after generated-application database extension. Branch: `feat/backend-api`. B04 starting baseline: `91ee224db9402ba24e3d3b1619ac83e367870441`. B03.1 baseline: `fdaec1ba6a8cc456a25e9f7c7b3166f4c0f3ddd6`. Approved for two focused feature-branch commits and push. No merge, branch change or persistent development DB migration.
 
 ## Status
 
@@ -8,8 +8,48 @@ Updated 2026-12-21. Branch: `feat/backend-api`. Expected baseline: `fdaec1ba6a8c
 - **B02 complete and technically accepted.** Source persistence/restoration/ZIP export proof.
 - **B03 complete.** Additive DB extension and service-level integration from baseline `fdaec1b`.
 - **B03.1 checkpoint accepted.** Security hardening implemented; remaining limitations documented below.
-- **B04/B05/B06 partial.** DB-backed `GET /projects`, Basic auth and transaction-local identity remain preserved. Stop before B04.
-- `schema.sql` and migrations `0001`–`0006` are unchanged. B03.1 adds only `0007_backend_integrity.sql`.
+- **B04 complete.** Reusable DB boundary, separate auth/runtime sessions, safe config/connection failures and DB readiness added. B05/B06 remain out of scope. Stop before B05.
+- **Generated-application database extension complete (database only).** Additive `0008` metadata, provisioner identity, RLS and build sandbox reference; no service or sandbox implementation.
+- `schema.sql` and migrations `0001`–`0007` are unchanged. B03.1 added `0007_backend_integrity.sql`; B04 added no SQL artifacts; this extension adds only `0008_application_databases.sql`.
+
+## B04 changes
+
+New files:
+- `backend/workspace-service/app/database.py`
+
+Modified:
+- `backend/workspace-service/app/main.py`
+- `backend/workspace-service/app/b03_service.py`
+- `backend/workspace-service/tests/test_health.py`
+- `backend/workspace-service/tests/test_projects.py`
+- `backend/workspace-service/tests/test_projects_db.py`
+- `backend/workspace-service/README.md`
+- `docs/DEVELOPMENT_HANDOFF.md`
+
+B04 adds:
+- DSN validation for presence, parseability and distinct auth/runtime roles; failures return safe messages with no credentials.
+- Short-lived connections with a five-second connect timeout; auth and runtime never share a DSN in the normal request path.
+- `runtime_session(user_id, dsn=None, *, is_platform_admin=False)` sets `app.user_id` and `app.is_platform_admin` transaction-locally; exceptions roll back and close the connection.
+- `/ready` checks DB config and connectivity while `/health` stays liveness-only.
+- `AgentAdapter` documentation that the boundary is payload-only: no auth, DB, network, retry or sandbox lifecycle calls, and no real provider/Daytona adapter.
+
+## Generated-application database extension (database only)
+
+New files:
+- `backend/db/migrations/0008_application_databases.sql`
+- `backend/db/tests/0008_application_databases_test.sql`
+
+Modified:
+- `backend/db/README.md`
+- `backend/db/tests/run_acceptance.py`
+- `docs/DEVELOPMENT_HANDOFF.md`
+
+Migration `0008` adds:
+- `workspace.application_databases` with `project_id` primary key, `RESTRICT` FK to `workspace.projects`, unique database/role names, nullable opaque `secret_ref`, the six required statuses and server-enforced identity/lifecycle transitions.
+- A project-delete guard: non-cleaned associations block deletion; a confirmed `deleted` row is removed so deletion can proceed.
+- RLS using existing active-user/workspace-membership helpers. Runtime and readonly can read non-secret columns only; the new `site_studio_app_provisioner` alone has DML and `secret_ref` access. No admin bypass, elevated role attributes or changes to auth/worker/runtime privileges.
+- Nullable `build.builds.sandbox_id` with an opaque-format CHECK, linked to the existing build row.
+- SQL regressions for constraints, grants, RLS, lifecycle, deletion protection, cross-project isolation and sandbox linkage. Acceptance pins `0008` and proves a `0007`→`0008` upgrade with existing project data.
 
 ## B03.1 changes
 
@@ -66,20 +106,39 @@ RUN_DB_INTEGRATION=1 RUN_B02_PROOF=1 RUN_B03_PROOF=1 .venv/bin/python -m pytest 
 # 50 passed, 1 warning
 ```
 
+B04 verification from `backend/workspace-service`:
+
+```bash
+.venv/bin/python -m pytest -q
+# 46 passed, 11 skipped, 1 warning (Starlette/httpx deprecation)
+
+RUN_DB_INTEGRATION=1 .venv/bin/python -m pytest -q tests/test_projects_db.py
+# 6 passed, 1 warning
+
+RUN_DB_INTEGRATION=1 RUN_B02_PROOF=1 RUN_B03_PROOF=1 .venv/bin/python -m pytest -q
+# 57 passed, 1 warning
+```
+
 From repository root:
 
 ```bash
 python3 backend/db/tests/run_acceptance.py
-# PASS: schema and migrations 0001-0007 LF-canonical checksums
-# PASS: migrations 0001-0007
-# PASS: SQL suites 0002-0007
+# PASS: schema and migrations 0001-0008 LF-canonical checksums
+# PASS: migrations 0001-0008
+# PASS: SQL suites 0002-0008
+# PASS: 0007 to 0008 upgrade with existing project data
 # PASS: five simultaneous authenticated TCP checks on PG16.16
+# ALL DATABASE ACCEPTANCE TESTS PASSED
 ```
 
 Also `git diff --check` passed.
 
 ## Integration contracts
 
+- `get_database_settings()` — validates both DSNs and rejects missing, invalid or shared auth/runtime roles.
+- `auth_session(dsn=None)` — short-lived auth-role connection for the existing `app.auth_lookup` boundary only.
+- `runtime_session(user_id, dsn=None, *, is_platform_admin=False)` — runtime-role transaction with server-set, transaction-local identity and admin flag.
+- `check_database()` — configuration and connectivity check used only by `/ready`.
 - `append_message(user_id, project_id, content, dsn=None)` — client messages only, role fixed server-side.
 - `_record_message(..., role, ...)` — private trusted backend path for assistant/system messages.
 - `approve_plan` — serialized per project; revisions remain contiguous and unique.
@@ -92,13 +151,18 @@ Also `git diff --check` passed.
 
 - No real Daytona sandbox restoration call; deterministic adapter only.
 - No Srudeep deliverable or agent/model dependency.
-- No branching, rollback, per-file build revisions, object storage, generated-app DB provisioning or sandbox lifecycle registry.
+- No branching, rollback, per-file build revisions or object storage; `0008` is metadata only, with no provisioning service, secret-store integration or sandbox lifecycle registry.
 - Conversation and plans remain append-only: no moderation, redaction or search API.
 - Build mapping is snapshot-level, not per-file.
 - Runtime remains a trusted backend role; TLS, isolated credentials and the per-process auth limiter are still required.
 - Advisory locks deliberately serialize approvals per project; high-volume approvals would need a different allocator.
+- B04 uses one short-lived connection per unit of work, not a pool; high request volume would need measured pool sizing.
+- `/ready` checks DSN validity and TCP connectivity, not schema, grants or RLS behavior; SQL acceptance suites cover those separately.
+- `is_platform_admin` is accepted only as a server-side keyword argument; no HTTP request can set it, but future trusted callers must derive it from verified server state.
+- `0008` requires a future trusted provisioning session with verified `app.user_id`, secret-store writes and project-deletion cleanup order in B05+; database constraints alone do not create databases/roles or manage Daytona sandboxes.
+- B05/B06 remain unstarted: no new auth endpoints, project CRUD expansion, agent/build services, Redis, Docker packaging or frontend wiring was added.
 
-B03.1 approved for feature-branch commit and push only. Stop before B04. No merge or persistent database migration.
+B03.1 was approved for feature-branch commit and push only. B04 and the database-only `0008` extension are complete on the same branch. Stop before B05. No merge or persistent database migration.
 
 
 ## B03.1 checkpoint review qualifications
@@ -113,4 +177,22 @@ B03.1 approved for feature-branch commit and push only. Stop before B04. No merg
 - Message role enforcement depends on the trusted backend.
 - Erasure coverage is not GDPR or DPDP certification.
 - Reported acceptance tests were reviewed but not independently rerun.
+- Development checkpoint only; not production readiness.
+
+
+## B04 and 0008 checkpoint review qualifications
+
+- B04 validates configured DSNs and distinct usernames,
+  not actual connected-role privileges.
+- Query-time database failures are not consistently
+  translated into HTTP 503 responses.
+- Provisioner DELETE privileges can bypass the intended
+  application database cleanup lifecycle.
+- Initial association insertion permits non-pending states.
+- Secret reference format validation cannot guarantee
+  that an opaque value contains no credential.
+- Migration 0008 stores metadata only; actual provisioning,
+  external cleanup verification and secret-store integration
+  remain pending.
+- Reported tests were reviewed but not independently rerun.
 - Development checkpoint only; not production readiness.

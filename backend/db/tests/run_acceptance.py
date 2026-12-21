@@ -12,8 +12,9 @@ import time
 
 
 DB = Path(__file__).resolve().parents[1]
-# SHA-256 after CRLF -> LF only. Schema: HEAD 21d07d5; migrations: reviewed staged blobs.
-# Keep these pins independent of working files; acceptance never regenerates them.
+# SHA-256 after CRLF -> LF only. Schema: HEAD 21d07d5; migrations 0001-0007:
+# reviewed staged blobs; 0008: reviewed new file. Pins are fixed constants; acceptance
+# hashes working files and never regenerates expected values.
 PRESERVED = {
     "schema.sql": "A3BC5B8D206B0F3EAB2A87DF7DDA65D0FF756CC8550CE1543435BF95B73E0B8F",
     "migrations/0001_baseline.sql": "8511D639779F33E6549B911A7110C90915119C082EE01756058AF54FF1C4F9A1",
@@ -23,6 +24,7 @@ PRESERVED = {
     "migrations/0005_security_final.sql": "0D3BF91ABEBBE8CB0279FC572E26CEEF0F67045AD3136DD61CC9BAD605E226D4",
     "migrations/0006_backend_integration.sql": "7E5625A407F8ED2DF93802945706D0261E7546A2D00CB3B56754B4519C809D25",
     "migrations/0007_backend_integrity.sql": "1511FB41F5AE83098A6A35E810C6E55669E135CE81D67A34DF6E65403D9A42B6",
+    "migrations/0008_application_databases.sql": "7D645267C5CF7460472450367C9A2A7246E9F3A4AC109CBA78447229F5C538EC",
 }
 
 
@@ -39,17 +41,17 @@ def verify_preserved_files():
         actual = hashlib.sha256((DB / path).read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
         if actual != expected:
             raise RuntimeError(f"Preservation checksum failed: {path}")
-    print("PASS: original schema and migrations 0001-0007 LF-canonical checksums")
+    print("PASS: original schema and migrations 0001-0008 LF-canonical checksums")
 
 
-def apply_sql_files(container, paths, logs):
+def apply_sql_files(container, paths, logs, database="acceptance", log_prefix=""):
     for path in paths:
         relative = path.relative_to(DB).as_posix()
         result = subprocess.run(
             ["docker", "exec", container, "psql", "-X", "-U", "acceptance_owner",
-             "-d", "acceptance", "-v", "ON_ERROR_STOP=1", "-f", "/acceptance/" + relative],
+             "-d", database, "-v", "ON_ERROR_STOP=1", "-f", "/acceptance/" + relative],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
-        (logs / (path.name + ".log")).write_text(result.stdout, encoding="utf-8")
+        (logs / (log_prefix + path.name + ".log")).write_text(result.stdout, encoding="utf-8")
         if result.returncode:
             raise RuntimeError(f"{relative} failed:\n" + result.stdout[-6000:])
         print("PASS: " + relative)
@@ -178,6 +180,83 @@ def connection_tests(container, admin):
             conn.close()
 
 
+def upgrade_test(container, logs):
+    # Fresh 0007 database with live project data, then apply only 0008.
+    run("docker", "exec", "-i", container, "psql", "-X", "-U", "acceptance_owner", "-d",
+        "acceptance", "-v", "ON_ERROR_STOP=1", sql="CREATE DATABASE upgrade;")
+
+    def upgrade_admin(sql):
+        return run("docker", "exec", "-i", container, "psql", "-X", "-qAt",
+                   "-U", "acceptance_owner", "-d", "upgrade", "-v", "ON_ERROR_STOP=1", sql=sql)
+
+    apply_sql_files(
+        container,
+        sorted((DB / "migrations").glob("000[1-7]_*.sql")),
+        logs,
+        database="upgrade",
+        log_prefix="upgrade-",
+    )
+    upgrade_admin("""
+      BEGIN;
+      SET app.user_id = 'aaaaaaaa-0002-0000-0000-000000000002';
+      SET app.is_platform_admin = 'true';
+      INSERT INTO workspace.users (id,email,full_name,password_hash,is_active)
+        VALUES ('aaaaaaaa-0002-0000-0000-000000000002','upgrade@example.test','Upgrade','hash',true);
+      INSERT INTO workspace.workspaces (id,name,owner_id)
+        VALUES ('aaaaaaaa-1000-0000-0000-000000000001','Upgrade WS',
+                'aaaaaaaa-0002-0000-0000-000000000002');
+      INSERT INTO workspace.workspace_members (workspace_id,user_id,role)
+        VALUES ('aaaaaaaa-1000-0000-0000-000000000001',
+                'aaaaaaaa-0002-0000-0000-000000000002','owner');
+      SET app.is_platform_admin = 'false';
+      INSERT INTO workspace.projects (id,workspace_id,created_by,name)
+        VALUES ('aaaaaaaa-2000-0000-0000-000000000001',
+                'aaaaaaaa-1000-0000-0000-000000000001',
+                'aaaaaaaa-0002-0000-0000-000000000002','Upgrade Project');
+      COMMIT;
+    """)
+    apply_sql_files(
+        container,
+        [DB / "migrations" / "0008_application_databases.sql"],
+        logs,
+        database="upgrade",
+        log_prefix="upgrade-",
+    )
+    upgrade_admin(r"""
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'build' AND table_name = 'builds'
+               AND column_name = 'sandbox_id')
+           OR NOT EXISTS (SELECT 1 FROM pg_tables
+             WHERE schemaname = 'workspace' AND tablename = 'application_databases')
+           OR (SELECT count(*) FROM workspace.projects
+                WHERE id = 'aaaaaaaa-2000-0000-0000-000000000001') <> 1
+           OR (SELECT count(*) FROM workspace.application_databases) <> 0
+           OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'site_studio_app_provisioner'
+                AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls) THEN
+          RAISE EXCEPTION '0007 to 0008 upgrade check failed';
+        END IF;
+      END $$;
+      SET ROLE site_studio_app_provisioner;
+      SET app.user_id = 'aaaaaaaa-0002-0000-0000-000000000002';
+      INSERT INTO workspace.application_databases
+        (project_id, database_name, role_name, secret_ref, status)
+        VALUES ('aaaaaaaa-2000-0000-0000-000000000001', 'upgrade_app',
+                'upgrade_app_role', 'secret/store/upgrade', 'pending');
+      RESET ROLE;
+      DO $$
+      BEGIN
+        IF (SELECT count(*) FROM workspace.application_databases
+             WHERE project_id = 'aaaaaaaa-2000-0000-0000-000000000001') <> 1 THEN
+          RAISE EXCEPTION 'upgrade association check failed';
+        END IF;
+      END $$;
+      \echo PASS: 0007 to 0008 upgrade preserves project data and accepts provisioning
+    """)
+    print("PASS: 0007 to 0008 upgrade with existing project data")
+
+
 def main():
     verify_preserved_files()
     container = "sitestudio-final-" + secrets.token_hex(4)
@@ -216,6 +295,7 @@ def main():
             logs,
         )
         connection_tests(container, admin)
+        upgrade_test(container, logs)
         print("ALL DATABASE ACCEPTANCE TESTS PASSED; logs: " + str(logs))
     finally:
         if started:
