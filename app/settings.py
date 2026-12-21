@@ -53,7 +53,10 @@ class Settings:
         default_factory=lambda: os.getenv("BUILD_SERVICE_URL", "http://localhost:8002").strip().rstrip("/")
     )
     internal_service_token: str = field(
-        default_factory=lambda: os.getenv("INTERNAL_SERVICE_TOKEN", "").strip()
+        default_factory=lambda: os.getenv("INTERNAL_SERVICE_TOKEN", "").strip(), repr=False
+    )
+    build_service_read_timeout_seconds: float = field(
+        default_factory=lambda: max(60.0, float(os.getenv("BUILD_SERVICE_READ_TIMEOUT_SECONDS", "1080")))
     )
     http_connect_timeout_seconds: float = field(
         default_factory=lambda: max(1.0, float(os.getenv("HTTP_CONNECT_TIMEOUT_SECONDS", "5")))
@@ -171,6 +174,8 @@ class Settings:
         """Fail fast on unsafe production settings or invalid integration configuration."""
         if self.app_env == "production" and not self.api_key:
             raise RuntimeError("API_KEY is required when APP_ENV=production")
+        if self.app_env == "production" and self.enable_local_preview_runner:
+            raise RuntimeError("ENABLE_LOCAL_PREVIEW_RUNNER must be false in production")
         if self.persistence_mode not in {"local", "remote"}:
             raise RuntimeError("PERSISTENCE_MODE must be 'local' or 'remote'")
         if self.persistence_mode == "remote" and not self.workspace_service_url:
@@ -179,6 +184,12 @@ class Settings:
             raise RuntimeError("BUILD_PROVIDER must be 'static', 'http', or 'daytona'")
         if self.build_provider == "http" and not self.build_service_url:
             raise RuntimeError("BUILD_SERVICE_URL is required when BUILD_PROVIDER=http")
+        if self.build_provider == "http" and not self.internal_service_token.strip():
+            raise RuntimeError("INTERNAL_SERVICE_TOKEN is required when BUILD_PROVIDER=http")
+        if self.persistence_mode == "remote" and not self.internal_service_token.strip():
+            raise RuntimeError("INTERNAL_SERVICE_TOKEN is required when PERSISTENCE_MODE=remote")
+        if self.build_service_read_timeout_seconds < 60:
+            raise RuntimeError("BUILD_SERVICE_READ_TIMEOUT_SECONDS must be at least 60")
         if self.model_timeout_seconds <= 0:
             raise RuntimeError("MODEL_TIMEOUT_SECONDS must be positive")
         if self.ollama_num_ctx < 2048:

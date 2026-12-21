@@ -22,6 +22,9 @@ from app.adapters import (
     create_build_provider,
     create_persistence_adapter,
 )
+from app.adapters.persistence import active_remote_run
+from app.adapters.models import PersistenceError
+from pydantic import Field
 from app.checkpoints import BatchCheckpointStore
 from app.compliance import get_policy_pack_catalog, resolve_compliance_profile
 from app.graph import build_graph, resume_graph
@@ -65,6 +68,11 @@ _DOC_REGISTRY = [
 ]
 
 
+class AssignedRunRequest(RunRequest):
+    run_id: uuid.UUID
+    run_authorization_grant: str = Field(min_length=20, max_length=500, repr=False)
+
+
 def _plain_state(graph_result: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in graph_result.items() if key != "__interrupt__"}
 
@@ -101,6 +109,7 @@ def create_app(
         decision: dict[str, Any] | None = None,
         recover: bool = False,
     ) -> None:
+        context_token = active_remote_run.set(run_id)
         try:
             run = runtime["store"].get_run(run_id)
             if run is None:
@@ -136,7 +145,7 @@ def create_app(
             result = _plain_state(result)
             run_status = result.get("status", "failed")
             runtime["store"].update_run(run_id, run_status, result)
-            if run_status not in {"awaiting_plan", "awaiting_review"} | _TERMINAL_STATES:
+            if run_status not in {"awaiting_plan", "awaiting_review", "awaiting_user_approval"} | _TERMINAL_STATES:
                 await progress(
                     run_id,
                     "run",
@@ -169,6 +178,17 @@ def create_app(
             runtime["store"].update_run(run_id, "failed", run_state)
             await progress(run_id, "run", "failed", failure_message)
         finally:
+            if config.persistence_mode == "remote":
+                current = runtime["store"].get_run(run_id)
+                final_status = (current or {}).get("status")
+                if final_status in {"failed", "rejected", "cancelled"}:
+                    try:
+                        await runtime["persistence"].run_state(run_id, "failed" if final_status == "failed" else "cancelled")
+                    except PersistenceError:
+                        logger.warning("Workspace run termination notification failed")
+                if final_status in _TERMINAL_STATES:
+                    runtime["persistence"].forget_run(run_id)
+            active_remote_run.reset(context_token)
             runtime["tasks"].pop(run_id, None)
 
     def launch(run_id: str, coro_factory: Callable[[], Coroutine[Any, Any, None]]) -> None:
@@ -218,8 +238,12 @@ def create_app(
                 checkpoint_store=active_checkpoints,
                 build_provider=active_build_provider,
                 tracer=active_tracer,
+                persistence=active_persistence,
             )
             for recoverable in active_store.recoverable_runs():
+                if config.persistence_mode == "remote":
+                    # A verified Workspace redispatch must restore in-memory credentials.
+                    continue
                 run_id = recoverable["run_id"]
                 runtime["tasks"][run_id] = asyncio.create_task(
                     execute_graph(run_id, recover=True)
@@ -241,6 +265,75 @@ def create_app(
     )
     application.state.runtime = runtime
     application.state.settings = config
+
+    async def verify_workspace_key(x_internal_service_key: str | None = Header(default=None)):
+        if (config.persistence_mode != "remote" or not config.internal_service_token
+                or not hmac.compare_digest(x_internal_service_key or "", config.internal_service_token)):
+            raise HTTPException(401, detail="Unauthorized")
+
+    async def finalize_workspace_approval(run_id):
+        task = runtime["tasks"].get(run_id)
+        if task and not task.done():
+            await task
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(404, detail="Run not found")
+        if run["status"] == "approved":
+            return
+        if run["status"] != "awaiting_user_approval":
+            raise HTTPException(409, detail="Run is not awaiting user approval")
+        state = run["state"]
+        try:
+            await runtime["persistence"].approved_revision(run_id, state["candidate_id"], state["source_hash"])
+        except PersistenceError:
+            raise HTTPException(409, detail="Workspace approval receipt or redispatch required") from None
+        await launch_resume(run_id, {"approved": True})
+
+    @application.post("/internal/runs/{run_id}/approval", status_code=202,
+                       dependencies=[Depends(verify_workspace_key)])
+    async def workspace_approval_callback(run_id: uuid.UUID):
+        await finalize_workspace_approval(str(run_id))
+        return {"run_id": str(run_id), "status": "accepted"}
+
+    @application.post("/internal/runs", status_code=202)
+    async def accept_assigned_run(payload: AssignedRunRequest,
+                                  x_internal_service_key: str | None = Header(default=None)):
+        if (config.persistence_mode != "remote" or not config.internal_service_token
+                or not hmac.compare_digest(x_internal_service_key or "", config.internal_service_token)):
+            raise HTTPException(401, detail="Unauthorized")
+        run_id = str(payload.run_id)
+        try:
+            authorized = await runtime["persistence"].bind_run(
+                run_id, payload.project_id, payload.base_revision, payload.run_authorization_grant)
+        except PersistenceError:
+            raise HTTPException(401, detail="Workspace assignment rejected") from None
+        initial_state = {
+            "run_id": run_id, "project_id": payload.project_id, "base_revision": payload.base_revision,
+            "prompt": payload.prompt, "stack": SUPPORTED_STACK,
+            "compliance_profile": resolve_compliance_profile(payload.prompt, payload.compliance_region),
+            "status": "queued", "repair_count": 0, "plan_approved": False, "review_approved": False,
+            "export_eligible": False,
+        }
+        safe_request = payload.model_dump(mode="json", exclude={"run_authorization_grant", "run_id"})
+        existing = runtime["store"].get_run(run_id)
+        if existing is None:
+            runtime["store"].create_run(run_id, payload.project_id, payload.base_revision,
+                                        safe_request, initial_state, "workspace:" + run_id)
+            if authorized["status"] == "completed" and authorized.get("approvals"):
+                receipt = authorized["approvals"][0]
+                initial_state.update(status="approved", candidate_id=receipt["candidate_id"],
+                    source_hash=receipt["source_hash"], approved_source_hash=receipt["source_hash"],
+                    committed_revision=receipt["revision_id"], review_approved=True)
+                runtime["store"].update_run(run_id, "approved", initial_state)
+        if authorized["status"] in {"pending", "running"}:
+            await runtime["persistence"].run_state(run_id, "running")
+            if existing is None:
+                launch(run_id, lambda: execute_graph(run_id, initial_state=initial_state))
+            elif existing["status"] not in {"awaiting_plan", "awaiting_user_approval"}:
+                launch(run_id, lambda: execute_graph(run_id, recover=True))
+        elif authorized["status"] == "completed" and existing and existing["status"] == "awaiting_user_approval":
+            await finalize_workspace_approval(run_id)
+        return {"run_id": run_id, "status": authorized["status"]}
 
     @application.get("/health")
     async def health(response: Response) -> dict[str, Any]:
@@ -350,6 +443,8 @@ def create_app(
         payload: RunRequest,
         idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
     ) -> RunAcceptedResponse:
+        if config.persistence_mode == "remote":
+            raise HTTPException(403, detail="Create an authorized run through Workspace Service")
         if unsupported_stack_requested(payload.prompt):
             raise HTTPException(status_code=422, detail=unsupported_stack_message())
         run_id = str(uuid.uuid4())
@@ -456,6 +551,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Run not found")
         if run["status"] != "awaiting_plan":
             raise HTTPException(status_code=409, detail="Run is not waiting for plan approval")
+        if config.persistence_mode == "remote":
+            try:
+                await runtime["persistence"].run_state(run_id, "running")
+            except PersistenceError:
+                raise HTTPException(409, detail="Resume this run through Workspace Service to restore authorization") from None
         decision = payload.model_dump(mode="json")
         edited = decision.get("edited_plan")
         if isinstance(edited, dict):
@@ -476,8 +576,19 @@ def create_app(
         run = runtime["store"].get_run(run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Run not found")
-        if run["status"] != "awaiting_review":
+        if run["status"] not in {"awaiting_review", "awaiting_user_approval"}:
             raise HTTPException(status_code=409, detail="Run is not waiting for candidate review")
+        if config.persistence_mode == "remote" and not payload.approved:
+            try:
+                await runtime["persistence"].run_state(run_id)
+            except PersistenceError:
+                raise HTTPException(409, detail="Resume this run through Workspace Service to restore authorization") from None
+        if config.persistence_mode == "remote" and payload.approved:
+            state = run["state"]
+            try:
+                await runtime["persistence"].approved_revision(run_id, state["candidate_id"], state["source_hash"])
+            except PersistenceError:
+                raise HTTPException(409, detail="Approve and commit this exact candidate at Workspace Service first") from None
         await launch_resume(run_id, payload.model_dump(mode="json"))
         return {"run_id": run_id, "status": "resuming"}
 
@@ -488,6 +599,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="Run not found")
         if run["status"] in _TERMINAL_STATES:
             raise HTTPException(status_code=409, detail="Run is already complete")
+        if config.persistence_mode == "remote":
+            await runtime["persistence"].run_state(run_id, "cancelled")
         task = runtime["tasks"].get(run_id)
         if task and not task.done():
             task.cancel()

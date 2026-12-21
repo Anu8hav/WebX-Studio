@@ -8,6 +8,9 @@
 from __future__ import annotations
 
 import hashlib
+import asyncio
+from contextvars import ContextVar
+from datetime import datetime, timezone
 import re
 from typing import Any, Protocol
 
@@ -30,6 +33,7 @@ from app.store import RunStore
 
 _FASTAPI_ROUTE_RE = re.compile(r"@(?:app|router)\.(?:get|post|put|patch|delete)\([^\n)]+\)")
 _EXPORT_RE = re.compile(r"export\s+(?:async\s+)?(?:function|const|interface|type|class)\s+[A-Za-z0-9_]+")
+active_remote_run = ContextVar("active_remote_run", default=None)
 
 
 def _detect_language(path: str) -> str:
@@ -196,6 +200,9 @@ class RemoteWorkspaceClient:
     def __init__(self, settings: Settings) -> None:
         self.base_url = settings.workspace_service_url.rstrip("/")
         self.internal_token = settings.internal_service_token
+        # Capabilities are deliberately absent from RunStore, state and checkpoints.
+        self._credentials: dict[str, dict] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
         self.timeout = httpx.Timeout(
             timeout=settings.http_read_timeout_seconds,
             connect=settings.http_connect_timeout_seconds,
@@ -211,8 +218,75 @@ class RemoteWorkspaceClient:
             headers["X-Internal-Service-Key"] = self.internal_token
         return headers
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    async def bind_run(self, run_id: str, project_id: str, base_revision: str, proof: str) -> dict:
+        data = await self._request("POST", f"/internal/runs/{run_id}/state",
+                                   json={"run_authorization_grant": proof})
+        if data.get("project_id") != project_id or data.get("base_revision") != base_revision:
+            raise PersistenceError("Workspace assignment binding mismatch")
+        self._credentials[run_id] = {"proof": proof, "project_id": project_id, "base_revision": base_revision}
+        self._locks.setdefault(run_id, asyncio.Lock())
+        return data
+
+    def _run_for(self, project_id, revision_id=None, run_id=None):
+        selected = run_id or active_remote_run.get()
+        credential = self._credentials.get(selected)
+        if credential is None or credential["project_id"] != project_id or (
+            revision_id is not None and credential["base_revision"] != revision_id
+        ):
+            raise PersistenceError("Authorized in-memory Workspace assignment required")
+        return selected
+
+    async def _delegation(self, run_id):
+        async with self._locks[run_id]:
+            credential = self._credentials[run_id]
+            if credential.get("token") and credential["expires"] > datetime.now(timezone.utc).timestamp() + 15:
+                return credential["token"]
+            renewal = bool(credential.get("refresh"))
+            payload = {"run_id": run_id, "scope": "project.files.read project.candidates.write"}
+            payload["refresh_token" if renewal else "run_authorization_grant"] = (
+                credential["refresh"] if renewal else credential["proof"])
+            data = await self._request("POST", "/internal/delegations/" + ("renew" if renewal else "issue"), json=payload)
+            if (data.get("run_id") != run_id or data.get("project_id") != credential["project_id"]
+                    or data.get("base_revision") != credential["base_revision"]):
+                raise PersistenceError("Workspace delegation binding mismatch")
+            try:
+                credential.update(token=data["token"], refresh=data["refresh_token"],
+                                  expires=datetime.fromisoformat(data["expires_at"]).timestamp())
+            except (KeyError, ValueError, TypeError):
+                raise PersistenceError("Invalid Workspace delegation response") from None
+            return credential["token"]
+
+    async def run_state(self, run_id, status=None, *, candidate_id=None, source_hash=None):
+        credential = self._credentials.get(run_id)
+        if credential is None:
+            raise PersistenceError("Authorized in-memory Workspace assignment required")
+        result = await self._request("POST", f"/internal/runs/{run_id}/state", json={
+            "run_authorization_grant": credential["proof"], "status": status,
+            "candidate_id": candidate_id, "source_hash": source_hash})
+        if status == "running":
+            # A new generation phase has independently revalidated assignment.
+            # Mint fresh delegation rather than carry credentials across human wait time.
+            for key in ("token", "refresh", "expires"):
+                credential.pop(key, None)
+        return result
+
+    async def approved_revision(self, run_id, candidate_id, source_hash):
+        data = await self.run_state(run_id)
+        for receipt in data.get("approvals", []):
+            if (receipt["candidate_id"] == candidate_id and receipt["source_hash"] == source_hash
+                    and receipt["base_revision"] == self._credentials[run_id]["base_revision"]):
+                return receipt["revision_id"]
+        raise PersistenceError("Authenticated Workspace user approval and commit required")
+
+    def forget_run(self, run_id):
+        self._credentials.pop(run_id, None)
+        self._locks.pop(run_id, None)
+
+    async def _request(self, method: str, path: str, *, delegation_run=None, **kwargs: Any) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
+        headers = self._headers()
+        if delegation_run is not None:
+            headers["X-Delegation"] = await self._delegation(delegation_run)
         try:
             async with httpx.AsyncClient(
                 timeout=self.timeout,
@@ -220,7 +294,7 @@ class RemoteWorkspaceClient:
                 trust_env=False,
             ) as client:
                 response = await client.request(
-                    method, url, headers=self._headers(), **kwargs
+                    method, url, headers=headers, **kwargs
                 )
         except httpx.TimeoutException as exc:
             raise PersistenceError(
@@ -232,9 +306,8 @@ class RemoteWorkspaceClient:
             ) from exc
 
         if response.status_code == 409:
-            detail = response.text[:300]
             raise RevisionConflictError(
-                f"Workspace revision conflict (HTTP 409): {detail}"
+                "Workspace revision conflict (HTTP 409)"
             )
         if response.status_code >= 400:
             raise PersistenceError(
@@ -257,7 +330,8 @@ class RemoteWorkspaceClient:
         params: dict[str, str] = {"revision_id": revision_id, "metadata_only": "true"}
         if active_file:
             params["active_file"] = active_file
-        data = await self._request("GET", f"/projects/{project_id}/files", params=params)
+        data = await self._request("GET", f"/projects/{project_id}/files", params=params,
+                                   delegation_run=self._run_for(project_id, revision_id))
         return ProjectManifest.model_validate(data)
 
     async def get_files(
@@ -272,6 +346,7 @@ class RemoteWorkspaceClient:
             "POST",
             f"/projects/{project_id}/files/batch",
             json={"revision_id": revision_id, "paths": paths},
+            delegation_run=self._run_for(project_id, revision_id),
         )
         raw_files = data.get("files") or []
         return [ProjectFileContent.model_validate(item) for item in raw_files]
@@ -281,6 +356,7 @@ class RemoteWorkspaceClient:
             "POST",
             f"/projects/{payload.project_id}/candidates",
             json=payload.model_dump(mode="json"),
+            delegation_run=self._run_for(payload.project_id, payload.base_revision, payload.run_id),
         )
         candidate_id = str(data.get("candidate_id") or "")
         if not candidate_id:
@@ -288,12 +364,7 @@ class RemoteWorkspaceClient:
         return candidate_id
 
     async def commit_revision(self, request: CommitRevisionRequest) -> CommitRevisionResult:
-        data = await self._request(
-            "PATCH",
-            f"/projects/{request.project_id}/files",
-            json=request.model_dump(mode="json"),
-        )
-        return CommitRevisionResult.model_validate(data)
+        raise PersistenceError("Revision commits require an authenticated user at Workspace Service")
 
     async def healthcheck(self) -> dict[str, Any]:
         return await self._request("GET", "/health")

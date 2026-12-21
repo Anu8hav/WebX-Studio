@@ -78,13 +78,15 @@ class HttpBuildServiceClient:
         self.base_url = settings.build_service_url.rstrip("/")
         self.internal_token = settings.internal_service_token
         self.timeout = httpx.Timeout(
-            timeout=max(settings.http_read_timeout_seconds, 60.0),
+            timeout=settings.build_service_read_timeout_seconds,
             connect=settings.http_connect_timeout_seconds,
         )
         if not self.base_url:
             raise BuildProviderError(
                 "BUILD_SERVICE_URL is required when BUILD_PROVIDER=http"
             )
+        if not self.internal_token.strip():
+            raise BuildProviderError("INTERNAL_SERVICE_TOKEN is required when BUILD_PROVIDER=http")
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -115,7 +117,7 @@ class HttpBuildServiceClient:
 
         if response.status_code >= 400:
             raise BuildProviderError(
-                f"Build Service returned HTTP {response.status_code}: {response.text[:300]}"
+                f"Build Service returned HTTP {response.status_code}"
             )
         return BuildResult.model_validate(response.json())
 

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from app import prompts
 from app.adapters.build_provider import BuildProvider, StaticBuildProvider
-from app.adapters.models import BuildRequest, compute_source_hash
+from app.adapters.models import BuildRequest, CandidateSnapshotPayload, compute_source_hash
 from app.adapters.tracing import RedactedTracer
 from app.checkpoints import BatchCheckpointStore
 from app.compliance import format_compliance_prompt_block, resolve_compliance_profile
@@ -260,6 +260,8 @@ class AgentState(TypedDict, total=False):
     feedback: str
     error_category: str
     export_eligible: bool
+    candidate_id: str
+    committed_revision: str
 
 
 async def _emit(
@@ -475,9 +477,11 @@ def build_graph(
     checkpoint_store: BatchCheckpointStore | None = None,
     build_provider: BuildProvider | None = None,
     tracer: RedactedTracer | None = None,
+    persistence: Any | None = None,
 ) -> Any:
     """Build the hybrid six-agent LangGraph pipeline with SQLite + per-batch JSON checkpoints."""
     active_build_provider = build_provider or StaticBuildProvider()
+    remote = persistence is not None and persistence.mode == "remote"
 
     def _trace(
         state: AgentState,
@@ -508,6 +512,13 @@ def build_graph(
         return state.get("compliance_profile") or resolve_compliance_profile(state.get("prompt", ""), "auto")
 
     async def supervisor(state: AgentState) -> dict[str, Any]:
+        source = []
+        if remote:
+            manifest = await persistence.get_project_manifest(state["project_id"], state["base_revision"])
+            paths = [f.path for f in manifest.files]
+            for offset in range(0, len(paths), 25):
+                batch = await persistence.get_files(state["project_id"], state["base_revision"], paths[offset:offset+25])
+                source.extend({"path": f.path, "content": f.content} for f in batch)
         started = time.monotonic()
         profile = _active_profile(state)
         adapter_mode = getattr(model, "mode", "custom")
@@ -537,6 +548,7 @@ def build_graph(
         return {
             "compliance_profile": profile,
             "supervisor_summary": result.summary,
+            **({"candidate": source} if remote else {}),
             "clarifying_questions": result.clarifying_questions,
             "status": "planning",
         }
@@ -877,6 +889,12 @@ def build_graph(
         profile = _active_profile(state)
         candidate = state.get("candidate", [])
         source_hash = compute_source_hash(candidate)
+        candidate_id = ""
+        if remote:
+            candidate_id = await persistence.save_candidate_snapshot(CandidateSnapshotPayload(
+                project_id=state["project_id"], base_revision=state["base_revision"],
+                run_id=state["run_id"], source_hash=source_hash, files=candidate,
+                compliance_profile=profile))
         await _emit(
             progress,
             state,
@@ -908,6 +926,7 @@ def build_graph(
             "preview_url": build_result.preview_url,
             "build_id": build_result.build_id,
             "source_hash": source_hash,
+            "candidate_id": candidate_id,
             "warning": build_result.warning,
         }
         failed_names = [check["name"] for check in verification["checks"] if not check["passed"]]
@@ -953,6 +972,7 @@ def build_graph(
         )
         return {
             "verification": verification,
+            "candidate_id": candidate_id,
             "source_hash": source_hash,
             "build_id": build_result.build_id,
             "manual_checks": [check.model_dump(mode="json") for check in test_plan.manual_checks],
@@ -1082,6 +1102,9 @@ def build_graph(
         review = {"summary": response.summary, "findings": findings}
         blocking = any(item["severity"] == "blocking" for item in findings)
         if not blocking:
+            if remote:
+                await persistence.run_state(state["run_id"], "awaiting_user_approval",
+                    candidate_id=state["candidate_id"], source_hash=state["source_hash"])
             await _emit(
                 progress,
                 state,
@@ -1098,13 +1121,15 @@ def build_graph(
         )
         return {
             "quality_review": review,
-            "status": "repairing" if blocking else "awaiting_review",
+            "status": "repairing" if blocking else ("awaiting_user_approval" if remote else "awaiting_review"),
         }
 
     async def candidate_review(state: AgentState) -> dict[str, Any]:
         decision = interrupt(
             {
                 "kind": "candidate_review",
+                "candidate_id": state.get("candidate_id", ""),
+                "source_hash": state.get("source_hash", ""),
                 "candidate_files": [file["path"] for file in state.get("candidate", [])],
                 "verification": state.get("verification", {}),
                 "quality_review": state.get("quality_review", {}),
@@ -1112,6 +1137,8 @@ def build_graph(
         )
         feedback = (decision.get("feedback") or "").strip()
         if decision.get("request_changes"):
+            if remote:
+                await persistence.run_state(state["run_id"], "running")
             await _emit(
                 progress,
                 state,
@@ -1131,6 +1158,10 @@ def build_graph(
         approved = bool(decision.get("approved", False))
         next_status = "approved" if approved else "rejected"
         current_hash = compute_source_hash(state.get("candidate", [])) if state.get("candidate") else ""
+        committed_revision = ""
+        if approved and remote:
+            committed_revision = await persistence.approved_revision(
+                state["run_id"], state["candidate_id"], current_hash)
         if checkpoint_store:
             checkpoint_store.mark_status(state["run_id"], next_status, None)
         await _emit(
@@ -1150,6 +1181,7 @@ def build_graph(
             "status": next_status,
             "source_hash": current_hash,
             "approved_source_hash": current_hash if approved else "",
+            "committed_revision": committed_revision,
             "export_eligible": bool(
                 approved and state.get("verification", {}).get("runtime_build") == "passed"
             ),
