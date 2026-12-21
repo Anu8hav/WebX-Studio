@@ -1,4 +1,4 @@
-from functools import lru_cache
+﻿from functools import lru_cache
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,12 +17,18 @@ class Settings(BaseSettings):
     auth_failure_window_seconds: int = Field(default=60, ge=1)
     session_secret: str = ""
     session_ttl_seconds: int = Field(default=3600, ge=60)
-    internal_service_key: str = ""
+    internal_service_key: str = Field(default="", repr=False)
+    internal_service_identity: str = "site-studio-agent"
+    agent_service_url: str = ""
+    delegation_private_key: str = Field(default="", repr=False)
     delegation_public_key: str = ""
     delegation_issuer: str = "site-studio-workspace"
     delegation_audience: str = "site-studio-workspace"
     delegation_authorized_services: str = "site-studio-agent"
     delegation_read_scope: str = "project.files.read"
+    delegation_candidate_write_scope: str = "project.candidates.write"
+    delegation_ttl_seconds: int = Field(default=300, ge=60, le=300)
+    delegation_refresh_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -42,6 +48,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",")]
+
+    @property
+    def delegation_allowed_scopes(self) -> set[str]:
+        return {self.delegation_read_scope, self.delegation_candidate_write_scope}
 
 
 @lru_cache

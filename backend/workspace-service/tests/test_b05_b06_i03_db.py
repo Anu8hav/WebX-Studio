@@ -376,6 +376,14 @@ def _headers_for_user(configured, email, password):
     return bearer(log.json()["access_token"])
 
 
+def _verified_candidate(configured, candidate_id):
+    # Stand in for the separately tested delegated build-completion notification.
+    with psycopg.connect(configured["admin_dsn"]) as conn:
+        conn.execute("UPDATE orchestration.agent_runs SET status='awaiting_user_approval',approval_candidate_id=%s "
+                     "WHERE id=(SELECT run_id FROM workspace.candidate_snapshots WHERE id=%s)",
+                     (candidate_id, candidate_id))
+
+
 def test_candidate_create_and_commit(configured):
     api = api_client()
     headers = _as_user_a(configured)
@@ -422,12 +430,13 @@ def test_candidate_create_and_commit(configured):
     assert candidate_id
 
     # Commit the candidate (approved_by from the client is ignored).
+    _verified_candidate(configured, candidate_id)
     commit = api.patch(
         f"/projects/{project_id}/files",
         json={
             "project_id": project_id, "expected_revision": snapshot_id,
             "candidate_id": candidate_id, "run_id": run_id,
-            "source_hash": source_hash, "approved_by": "hacker-should-be-ignored",
+            "source_hash": source_hash, "approved_by": "hacker-should-be-ignored", "approved": True,
         },
         headers=headers,
     )
@@ -439,17 +448,18 @@ def test_candidate_create_and_commit(configured):
     assert result["source_hash"] == source_hash
     revision_id = result["revision_id"]
 
-    # Repeated promotion of the same candidate is rejected.
+    # An exact approval replay returns the original immutable revision.
     again = api.patch(
         f"/projects/{project_id}/files",
         json={
             "project_id": project_id, "expected_revision": snapshot_id,
             "candidate_id": candidate_id, "run_id": run_id,
-            "source_hash": source_hash, "approved_by": "reviewer",
+            "source_hash": source_hash, "approved_by": "reviewer", "approved": True,
         },
         headers=headers,
     )
-    assert again.status_code == 409
+    assert again.status_code == 200
+    assert again.json() == result
 
     # The approved source is retrievable (snapshot-pinned, I02 semantics).
     manifest = api.get(
@@ -525,10 +535,11 @@ def test_stale_revision_commit_is_rejected(configured):
         headers=headers,
     )
     assert cand2.status_code == 200
+    _verified_candidate(configured, cand2.json()["candidate_id"])
     commit2 = api.patch(
         f"/projects/{project_id}/files",
         json={"project_id": project_id, "expected_revision": snapshot_v1, "run_id": run_id,
-              "candidate_id": cand2.json()["candidate_id"], "source_hash": source_hash2},
+              "candidate_id": cand2.json()["candidate_id"], "source_hash": source_hash2, "approved": True},
         headers=headers,
     )
     assert commit2.status_code == 200
@@ -537,7 +548,7 @@ def test_stale_revision_commit_is_rejected(configured):
     stale = api.patch(
         f"/projects/{project_id}/files",
         json={"project_id": project_id, "expected_revision": snapshot_v1, "run_id": run_id,
-              "candidate_id": candidate_id, "source_hash": source_hash},
+              "candidate_id": candidate_id, "source_hash": source_hash, "approved": True},
         headers=headers,
     )
     assert stale.status_code == 409, stale.text
@@ -608,7 +619,7 @@ def test_unauthorized_promotion_is_denied(configured):
     resp = api.patch(
         f"/projects/{project_id}/files",
         json={"project_id": project_id, "expected_revision": snapshot_id, "run_id": run_id,
-              "candidate_id": candidate_id, "source_hash": source_hash},
+              "candidate_id": candidate_id, "source_hash": source_hash, "approved": True},
         headers=headers_b,
     )
     assert resp.status_code == 404
@@ -648,19 +659,20 @@ def test_transaction_rollback_preserves_last_approved_source(configured):
     candidate_id = cand.json()["candidate_id"]
 
     # First commit succeeds -> head advances.
+    _verified_candidate(configured, candidate_id)
     ok = api.patch(
         f"/projects/{project_id}/files",
         json={"project_id": project_id, "expected_revision": snapshot_v1, "run_id": run_id,
-              "candidate_id": candidate_id, "source_hash": source_hash},
+              "candidate_id": candidate_id, "source_hash": source_hash, "approved": True},
         headers=headers,
     )
     assert ok.status_code == 200
 
-    # Now attempt to commit the same candidate again: must 409 and leave head unchanged.
+    # An altered replay must conflict and leave the head unchanged.
     bad = api.patch(
         f"/projects/{project_id}/files",
         json={"project_id": project_id, "expected_revision": snapshot_v1, "run_id": run_id,
-              "candidate_id": candidate_id, "source_hash": source_hash},
+              "candidate_id": candidate_id, "source_hash": "0" * 64, "approved": True},
         headers=headers,
     )
     assert bad.status_code == 409

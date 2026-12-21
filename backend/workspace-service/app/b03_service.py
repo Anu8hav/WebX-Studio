@@ -436,6 +436,7 @@ def read_snapshot_manifest(
     base_revision: str,
     active_file: str | None = None,
     dsn: str | None = None,
+    *, delegation=None,
 ) -> dict:
     """Return Agent ProjectManifest metadata pinned to an immutable snapshot."""
     project_id = _read_uuid(project_id)
@@ -447,6 +448,9 @@ def read_snapshot_manifest(
         active_file = _safe_path(active_file)
 
     with runtime_session(user_id, dsn, is_platform_admin=False) as conn:
+        if delegation is not None:
+            from app.delegation_service import validate_persisted_delegation
+            validate_persisted_delegation(delegation, connection=conn)
         _verify_read_context(
             conn,
             user_id=user_id,
@@ -485,6 +489,7 @@ def read_snapshot_files(
     run_id: str,
     base_revision: str,
     dsn: str | None = None,
+    *, delegation=None,
 ) -> list[dict]:
     """Return exact pinned file revisions after full snapshot integrity validation."""
     project_id = _read_uuid(project_id)
@@ -498,6 +503,9 @@ def read_snapshot_files(
     safe_paths = _validate_paths(paths)
 
     with runtime_session(user_id, dsn, is_platform_admin=False) as conn:
+        if delegation is not None:
+            from app.delegation_service import validate_persisted_delegation
+            validate_persisted_delegation(delegation, connection=conn)
         _verify_read_context(
             conn,
             user_id=user_id,

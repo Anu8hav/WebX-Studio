@@ -177,6 +177,7 @@ class CommitRevisionRequest(BaseModel):
     run_id: str
     source_hash: str
     approved_by: str = "reviewer"
+    approved: bool = False
 
 
 class CommitRevisionResult(BaseModel):

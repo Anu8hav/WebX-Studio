@@ -63,7 +63,7 @@ def _validate_candidate_files(files) -> list[dict]:
 
 
 def create_candidate(user_id: str, project_id: str, payload: dict,
-                     dsn: str | None = None) -> dict:
+                     dsn: str | None = None, *, delegation=None) -> dict:
     """Store a candidate snapshot separately from approved revisions.
 
     Returns the server-issued candidate_id.
@@ -81,24 +81,34 @@ def create_candidate(user_id: str, project_id: str, payload: dict,
         raise _CONFLICT
 
     with runtime_session(user_id, dsn) as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (project_id,))
+        if delegation is not None:
+            from app.delegation_service import validate_persisted_delegation
+            validate_persisted_delegation(delegation, connection=conn)
         project = conn.execute(
             "SELECT workspace_id FROM workspace.projects WHERE id = %s", (project_id,)
         ).fetchone()
         if project is None:
             raise _NOT_FOUND
         run = conn.execute(
-            "SELECT id FROM orchestration.agent_runs WHERE id = %s AND project_id = %s "
+            "SELECT id,base_revision_id,status FROM orchestration.agent_runs WHERE id = %s AND project_id = %s "
             "AND user_id = %s",
             (run_id, project_id, user_id),
         ).fetchone()
         if run is None:
             raise _NOT_FOUND
+        if run[2] not in {"pending", "running"} or (run[1] is not None and str(run[1]) != base_revision):
+            raise _CONFLICT
         base = conn.execute(
             "SELECT id FROM workspace.project_snapshots WHERE id = %s AND project_id = %s",
             (base_revision, project_id),
         ).fetchone()
         if base is None:
             raise _NOT_FOUND
+        head = conn.execute("SELECT id FROM workspace.project_snapshots WHERE project_id=%s "
+                            "ORDER BY created_at DESC,id DESC LIMIT 1", (project_id,)).fetchone()
+        if head is None or str(head[0]) != base_revision:
+            raise _CONFLICT
         row = conn.execute(
             "INSERT INTO workspace.candidate_snapshots "
             "(project_id, base_revision, run_id, source_hash, files, "
@@ -130,13 +140,15 @@ def commit_revision(user_id: str, project_id: str, request: dict,
     candidate_id = _canonical_id(request["candidate_id"])
     run_id = _canonical_id(request["run_id"])
     expected_revision = _canonical_id(request["expected_revision"])
+    if request.get("approved") is not True:
+        raise HTTPException(403, "Explicit user approval required")
 
     with runtime_session(user_id, dsn) as conn:
         conn.execute(
             "SELECT pg_advisory_xact_lock(pg_catalog.hashtext(%s))", (project_id,)
         )
         candidate = conn.execute(
-            "SELECT id, base_revision, run_id, source_hash, files, committed "
+            "SELECT id, base_revision, run_id, source_hash, files, committed, committed_revision_id, created_by "
             "FROM workspace.candidate_snapshots WHERE id = %s AND project_id = %s",
             (candidate_id, project_id),
         ).fetchone()
@@ -144,12 +156,24 @@ def commit_revision(user_id: str, project_id: str, request: dict,
             raise _NOT_FOUND
         # candidate columns: id(0), base_revision(1), run_id(2), source_hash(3),
         # files(4), committed(5).
-        if candidate[5]:
-            raise _CONFLICT
+        if str(candidate[7]) != user_id:
+            raise HTTPException(403, "Candidate approval not authorized")
         # Candidate/run/source-hash binding; approved_by is server-recorded only.
         if str(candidate[2]) != run_id:
             raise _CONFLICT
         if str(candidate[1]) != expected_revision:
+            raise _CONFLICT
+        if str(candidate[3]) != str(request.get("source_hash", "")):
+            raise _CONFLICT
+        if candidate[5]:
+            if candidate[6] is None:
+                raise _CONFLICT
+            return CommitRevisionResult(project_id=project_id, revision_id=str(candidate[6]),
+                                        source_hash=candidate[3], committed=True)
+        run = conn.execute("SELECT status,approval_candidate_id FROM orchestration.agent_runs "
+                           "WHERE id=%s AND project_id=%s AND user_id=%s FOR UPDATE",
+                           (run_id, project_id, user_id)).fetchone()
+        if run is None or run[0] != "awaiting_user_approval" or str(run[1]) != candidate_id:
             raise _CONFLICT
         head = conn.execute(
             "SELECT id FROM workspace.project_snapshots WHERE project_id = %s "
@@ -217,6 +241,9 @@ def commit_revision(user_id: str, project_id: str, request: dict,
             (project_id, "approved revision", new_rev,
              json.dumps(manifest, ensure_ascii=False), user_id),
         ).fetchone()
+        conn.execute("UPDATE workspace.candidate_snapshots SET committed_revision_id=%s WHERE id=%s",
+                     (snapshot[0], candidate_id))
+        conn.execute("UPDATE orchestration.agent_runs SET status='completed',completed_at=now() WHERE id=%s", (run_id,))
     return CommitRevisionResult(
         project_id=project_id, revision_id=str(snapshot[0]),
         source_hash=str(request.get("source_hash", "")), committed=True,

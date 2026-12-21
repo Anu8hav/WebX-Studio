@@ -5,13 +5,14 @@ from collections import defaultdict, deque
 from uuid import UUID
 
 import bcrypt
+import httpx
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.b03_service import (
     PayloadTooLargeError,
@@ -32,7 +33,20 @@ from app.database import (
     get_database_settings,
     runtime_session,
 )
-from app.service_auth import DelegationIdentity, verify_delegation, verify_internal_service_key
+from app.service_auth import (
+    DelegationIdentity,
+    verify_candidate_write_delegation,
+    verify_internal_service_key,
+    verify_read_delegation,
+    reject_mixed_credentials,
+)
+from app.delegation_service import (
+    create_run_for_delegation,
+    issue_initial_delegation,
+    renew_delegation,
+    reassign_run,
+    run_service_state,
+)
 from app.auth_service import (
     current_user as auth_current_user,
     login as auth_login,
@@ -73,6 +87,7 @@ logging.basicConfig(
 logger = logging.getLogger("workspace-service")
 
 app = FastAPI(
+    dependencies=[Depends(reject_mixed_credentials)],
     title=settings.app_name,
     description=settings.app_description,
     version=settings.app_version,
@@ -84,7 +99,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key", "X-Delegation"],
 )
 
 basic_auth = HTTPBasic(auto_error=False)
@@ -282,6 +297,7 @@ def _bearer_token(request: Request) -> str:
 
 
 def get_current_user(request: Request) -> str:
+    reject_mixed_credentials(request)
     """Server-verified user identity from a session token.
 
     Rejects missing, expired, tampered, blocklisted (logged out) and inactive
@@ -302,7 +318,7 @@ def get_project_files(
     revision_id: str = Query(...),
     metadata_only: str | None = Query(default=None),
     active_file: str | None = Query(default=None),
-    identity: DelegationIdentity = Depends(verify_delegation),
+    identity: DelegationIdentity = Depends(verify_read_delegation),
     _: None = Depends(verify_internal_service_key),
 ) -> dict:
     if metadata_only != "true":
@@ -321,6 +337,7 @@ def get_project_files(
             identity.base_revision,
             active_file,
             _runtime_dsn(),
+            delegation=identity,
         )
     except (LookupError, PayloadTooLargeError, SnapshotIntegrityError, DatabaseUnavailable, ValueError) as exc:
         raise _read_failure(exc) from None
@@ -330,7 +347,7 @@ def get_project_files(
 async def get_project_files_batch(
     project_id: str,
     request: Request,
-    identity: DelegationIdentity = Depends(verify_delegation),
+    identity: DelegationIdentity = Depends(verify_read_delegation),
     _: None = Depends(verify_internal_service_key),
 ) -> JSONResponse:
     project_id = _canonical_id(project_id)
@@ -359,6 +376,7 @@ async def get_project_files_batch(
             identity.run_id,
             identity.base_revision,
             _runtime_dsn(),
+            delegation=identity,
         )
     except (LookupError, PayloadTooLargeError, SnapshotIntegrityError, DatabaseUnavailable, ValueError) as exc:
         raise _read_failure(exc) from None
@@ -446,6 +464,141 @@ def create_workspace(
         raise _write_failure(exc) from None
 
 
+class CreateRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prompt: str = Field(min_length=10, max_length=12000)
+
+
+class DelegationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: UUID
+    scope: str = "project.files.read project.candidates.write"
+    run_authorization_grant: str = Field(default="", max_length=500, repr=False)
+    refresh_token: str = Field(default="", max_length=500, repr=False)
+
+
+class RunStateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_authorization_grant: str = Field(min_length=20, max_length=500, repr=False)
+    status: str | None = None
+    candidate_id: UUID | None = None
+    source_hash: str | None = None
+
+
+def _dispatch_run(ctx, secret, prompt):
+    cfg = get_settings()
+    if not cfg.agent_service_url or not cfg.internal_service_key:
+        raise HTTPException(503, "Agent dispatch unavailable")
+    try:
+        with httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+            result = client.post(cfg.agent_service_url.rstrip("/") + "/internal/runs",
+                headers={"X-Internal-Service-Key": cfg.internal_service_key},
+                json={"run_id": ctx["run_id"], "project_id": ctx["project_id"],
+                      "base_revision": ctx["base_revision"], "prompt": prompt,
+                      "run_authorization_grant": secret})
+            result.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(503, "Agent dispatch failed; resume the authorized run") from None
+
+
+def _notify_agent_approval(run_id):
+    cfg = get_settings()
+    if not cfg.agent_service_url or not cfg.internal_service_key:
+        return
+    try:
+        with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
+            response = client.post(cfg.agent_service_url.rstrip("/") + f"/internal/runs/{run_id}/approval",
+                                   headers={"X-Internal-Service-Key": cfg.internal_service_key})
+            response.raise_for_status()
+    except httpx.HTTPError:
+        # The user commit is durable. A verified redispatch recovers this notification.
+        logger.warning("Agent approval notification deferred")
+
+
+@app.post("/projects/{project_id}/runs", status_code=202)
+def create_authorized_run(project_id: str, body: CreateRunRequest,
+                          user_id: str = Depends(get_current_user)):
+    cfg = get_settings()
+    if not cfg.agent_service_url or not cfg.internal_service_key:
+        raise HTTPException(503, "Agent dispatch unavailable")
+    ctx, secret = create_run_for_delegation(user_id=user_id, project_id=project_id,
+                                          prompt=body.prompt, settings=cfg, dsn=_runtime_dsn())
+    # Returning only public identifiers keeps capabilities out of browser clients.
+    try:
+        _dispatch_run(ctx, secret, body.prompt)
+        dispatched = True
+    except HTTPException:
+        dispatched = False
+    return {k: ctx[k] for k in ("run_id", "project_id", "workspace_id", "base_revision")} | {"dispatched": dispatched}
+
+
+@app.post("/projects/{project_id}/runs/{run_id}/resume", status_code=202)
+def resume_authorized_run(project_id: str, run_id: str, user_id: str = Depends(get_current_user)):
+    ctx, secret, prompt = reassign_run(user_id, project_id, run_id, _runtime_dsn())
+    _dispatch_run(ctx, secret, prompt)
+    return {"run_id": ctx["run_id"], "dispatched": True}
+
+
+@app.post("/internal/delegations/issue")
+def issue_delegation_route(body: DelegationRequest, service: str = Depends(verify_internal_service_key)):
+    if body.refresh_token:
+        raise HTTPException(401, "Unauthorized")
+    return issue_initial_delegation(run_id=str(body.run_id), service=service, scope=body.scope,
+        run_authorization_grant=body.run_authorization_grant, settings=get_settings(), dsn=_runtime_dsn())
+
+
+@app.get("/projects/{project_id}/runs/{run_id}")
+def user_run_state(project_id: str, run_id: str, user_id: str = Depends(get_current_user)):
+    with runtime_session(user_id, _runtime_dsn()) as conn:
+        row = conn.execute("SELECT status,base_revision_id,approval_candidate_id FROM orchestration.agent_runs "
+            "WHERE id=%s AND project_id=%s AND user_id=%s",
+            (_canonical_id(run_id), _canonical_id(project_id), user_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Run not found")
+    return {"run_id": run_id, "status": row[0], "base_revision": str(row[1]),
+            "candidate_id": str(row[2]) if row[2] else None}
+
+
+@app.get("/projects/{project_id}/candidates/{candidate_id}")
+def inspect_candidate(project_id: str, candidate_id: str, user_id: str = Depends(get_current_user)):
+    with runtime_session(user_id, _runtime_dsn()) as conn:
+        row = conn.execute("SELECT id,run_id,base_revision,source_hash,files,committed,committed_revision_id "
+            "FROM workspace.candidate_snapshots WHERE id=%s AND project_id=%s AND created_by=%s",
+            (_canonical_id(candidate_id), _canonical_id(project_id), user_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Candidate not found")
+    return {"candidate_id": str(row[0]), "run_id": str(row[1]), "base_revision": str(row[2]),
+            "source_hash": row[3], "files": row[4], "committed": row[5],
+            "revision_id": str(row[6]) if row[6] else None}
+
+
+@app.post("/projects/{project_id}/runs/{run_id}/cancel")
+def cancel_authorized_run(project_id: str, run_id: str, user_id: str = Depends(get_current_user)):
+    with runtime_session(user_id, _runtime_dsn()) as conn:
+        row = conn.execute("UPDATE orchestration.agent_runs SET status='cancelled' "
+            "WHERE id=%s AND project_id=%s AND user_id=%s "
+            "AND status IN ('pending','running','awaiting_user_approval') RETURNING id",
+            (_canonical_id(run_id), _canonical_id(project_id), user_id)).fetchone()
+        if row is None:
+            raise HTTPException(409, "Run unavailable or inactive")
+        conn.execute("UPDATE orchestration.run_delegation_grants SET revoked_at=now() WHERE run_id=%s", (run_id,))
+    return {"run_id": run_id, "status": "cancelled"}
+
+
+@app.post("/internal/delegations/renew")
+def renew_delegation_route(body: DelegationRequest, service: str = Depends(verify_internal_service_key)):
+    if body.run_authorization_grant:
+        raise HTTPException(401, "Unauthorized")
+    return renew_delegation(run_id=str(body.run_id), service=service, scope=body.scope,
+        refresh_token=body.refresh_token, settings=get_settings(), dsn=_runtime_dsn())
+
+
+@app.post("/internal/runs/{run_id}/state")
+def service_run_state(run_id: str, body: RunStateRequest, service: str = Depends(verify_internal_service_key)):
+    return run_service_state(_canonical_id(run_id), body.run_authorization_grant, service,
+                             body.status, _runtime_dsn(), candidate_id=body.candidate_id, source_hash=body.source_hash)
+
+
 @app.post("/projects", response_model=ProjectResponse)
 def create_project_route(
     body: CreateProjectRequest, user_id: str = Depends(get_current_user)
@@ -493,26 +646,46 @@ def reopen_project_route(
 # ---------------------------------------------------------------------------
 
 
+def candidate_actor(request: Request) -> str:
+    if "x-delegation" in request.headers or "x-internal-service-key" in request.headers:
+        cfg = get_settings()
+        verify_internal_service_key(request.headers.get("x-internal-service-key"), cfg)
+        identity = verify_candidate_write_delegation(request.headers.get("x-delegation", ""), cfg)
+        request.state.delegation = identity
+        return identity.user_id
+    return get_current_user(request)
+
+
 @app.post("/projects/{project_id}/candidates")
 def create_candidate_route(
-    project_id: str, body: CandidateSnapshotPayload, user_id: str = Depends(get_current_user)
+    project_id: str, body: CandidateSnapshotPayload, request: Request,
+    user_id: str = Depends(candidate_actor)
 ) -> dict:
+    identity = getattr(request.state, "delegation", None)
+    if identity and (identity.project_id != project_id or identity.run_id != body.run_id
+                     or identity.base_revision != body.base_revision):
+        raise HTTPException(403, "Forbidden")
     if str(body.project_id) != project_id:
         raise HTTPException(status_code=409, detail="Source conflict")
     try:
-        return i03_create_candidate(user_id, project_id, body.model_dump(), _runtime_dsn())
+        return i03_create_candidate(user_id, project_id, body.model_dump(), _runtime_dsn(), delegation=identity)
     except psycopg.Error as exc:
         raise _write_failure(exc) from None
 
 
 @app.patch("/projects/{project_id}/files", response_model=CommitRevisionResult)
 def commit_revision_route(
-    project_id: str, body: CommitRevisionRequest, user_id: str = Depends(get_current_user)
+    project_id: str, body: CommitRevisionRequest, request: Request,
+    user_id: str = Depends(get_current_user)
 ) -> CommitRevisionResult:
+    if "x-delegation" in request.headers or "x-internal-service-key" in request.headers:
+        raise HTTPException(403, "User approval required")
     if str(body.project_id) != project_id:
         raise HTTPException(status_code=409, detail="Source conflict")
     try:
-        return i03_commit_revision(user_id, project_id, body.model_dump(), _runtime_dsn())
+        result = i03_commit_revision(user_id, project_id, body.model_dump(), _runtime_dsn())
     except psycopg.Error as exc:
         raise _write_failure(exc) from None
+    _notify_agent_approval(body.run_id)
+    return result
 

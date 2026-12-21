@@ -70,7 +70,9 @@ FILE_SPECS = (
 
 
 @pytest.fixture(autouse=True)
-def configure_auth(monkeypatch):
+def configure_auth(monkeypatch, request):
+    if "configured" not in request.fixturenames:
+        monkeypatch.setattr("app.delegation_service.validate_persisted_delegation", lambda identity, **kwargs: None)
     monkeypatch.setenv("INTERNAL_SERVICE_KEY", INTERNAL_KEY)
     monkeypatch.setenv("DELEGATION_PUBLIC_KEY", PUBLIC_KEY)
     monkeypatch.setenv("DELEGATION_ISSUER", ISSUER)
@@ -90,16 +92,19 @@ def sign_token(**overrides) -> str:
         "iss": ISSUER,
         "aud": AUDIENCE,
         "sub": USER_A,
+        "user": USER_A,
+        "jti": "i02-persisted-test-token",
         "service": SERVICE,
         "scope": SCOPE,
-        "project_id": PROJECT_A,
-        "workspace_id": WORKSPACE_A,
-        "run_id": RUN_A,
+        "project": PROJECT_A,
+        "workspace": WORKSPACE_A,
+        "run": RUN_A,
         "base_revision": SNAPSHOT_A,
         "iat": now,
         "exp": now + 300,
     }
     for key, value in overrides.items():
+        key = {"project_id": "project", "workspace_id": "workspace", "run_id": "run"}.get(key, key)
         if value is None:
             claims.pop(key, None)
         else:
@@ -211,7 +216,7 @@ def test_wrong_issuer_or_audience_denied(monkeypatch, claim):
 def test_forged_identity_headers_are_ignored(monkeypatch):
     captured = {}
 
-    def fake_read(user_id, project_id, revision_id, workspace_id, run_id, base_revision, active_file, dsn):
+    def fake_read(user_id, project_id, revision_id, workspace_id, run_id, base_revision, active_file, dsn, **kwargs):
         captured.update(
             user_id=user_id,
             project_id=project_id,
@@ -435,6 +440,14 @@ def configured(i02_pg, monkeypatch):
     monkeypatch.setenv("RUNTIME_DATABASE_DSN", i02_pg["runtime_dsn"])
     monkeypatch.setenv("AUTH_DATABASE_DSN", i02_pg["auth_dsn"])
     get_settings.cache_clear()
+    with psycopg.connect(i02_pg["admin_dsn"]) as conn:
+        conn.execute("UPDATE orchestration.agent_runs SET workspace_id=%s,base_revision_id=%s,authorized_service=%s WHERE id=%s",
+                     (WORKSPACE_A, SNAPSHOT_A, SERVICE, RUN_A))
+        conn.execute("DELETE FROM orchestration.run_delegation_grants WHERE run_id=%s", (RUN_A,))
+        conn.execute("INSERT INTO orchestration.run_delegation_grants "
+            "(run_id,project_id,workspace_id,user_id,base_revision_id,service,scope,grant_kind,secret_hash,jti,expires_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,'refresh',%s,'i02-persisted-test-token',now()+interval '1 hour')",
+            (RUN_A, PROJECT_A, WORKSPACE_A, USER_A, SNAPSHOT_A, SERVICE, SCOPE, secrets.token_hex(32)))
     yield i02_pg
     get_settings.cache_clear()
 
@@ -487,6 +500,9 @@ def test_authorized_manifest_and_batch_reads(configured):
 
 
 def test_empty_snapshot_returns_empty_manifest_and_source_hash(configured):
+    with psycopg.connect(configured["admin_dsn"]) as conn:
+        conn.execute("UPDATE orchestration.agent_runs SET base_revision_id=%s WHERE id=%s", (EMPTY_SNAPSHOT, RUN_A))
+        conn.execute("UPDATE orchestration.run_delegation_grants SET base_revision_id=%s WHERE run_id=%s", (EMPTY_SNAPSHOT, RUN_A))
     api = client()
     headers = auth_headers(sign_token(base_revision=EMPTY_SNAPSHOT))
     response = api.get(
@@ -545,8 +561,7 @@ def test_binding_and_cross_workspace_mismatch_denied(configured, overrides, revi
         params=manifest_params(revision),
         headers=auth_headers(sign_token(**overrides)),
     )
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Source snapshot not available"}
+    assert response.status_code in {401, 404}
 
 
 def test_missing_project_snapshot_and_file_denied(configured):
@@ -557,7 +572,7 @@ def test_missing_project_snapshot_and_file_denied(configured):
         params=manifest_params(SNAPSHOT_A),
         headers=auth_headers(sign_token(project_id=missing_project, base_revision=SNAPSHOT_A)),
     )
-    assert response.status_code == 404
+    assert response.status_code == 401
 
     missing_snapshot = "dddddddd-6000-0000-0000-000000000001"
     response = api.get(
@@ -565,7 +580,7 @@ def test_missing_project_snapshot_and_file_denied(configured):
         params=manifest_params(missing_snapshot),
         headers=auth_headers(sign_token(base_revision=missing_snapshot)),
     )
-    assert response.status_code == 404
+    assert response.status_code == 401
 
     response = api.post(
         f"/projects/{PROJECT_A}/files/batch",
@@ -615,7 +630,7 @@ def test_membership_revocation_after_token_issuance_denied(configured):
             params=manifest_params(),
             headers=auth_headers(token),
         )
-        assert response.status_code == 404
+        assert response.status_code == 401
     finally:
         with psycopg.connect(configured["admin_dsn"]) as conn:
             conn.execute(
