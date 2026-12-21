@@ -168,8 +168,8 @@ def _check_fastapi_contract(by_path: dict[str, str]) -> list[str]:
         issues.append("backend/app/main.py: missing CORSMiddleware configuration")
     if not re.search(r"@(?:app|router)\.(?:get|post|put|patch|delete)\(", main_py):
         issues.append("backend/app/main.py: no FastAPI route decorators found")
-    if "/healthz" not in main_py:
-        issues.append("backend/app/main.py: missing GET /healthz endpoint")
+    if not re.search(r"""["']/health["']""", main_py):
+        issues.append("backend/app/main.py: missing GET /health endpoint")
     schemas_py = by_path.get("backend/app/schemas.py", "")
     if schemas_py and ("orm_mode" in schemas_py or "class Config:" in schemas_py):
         issues.append("backend/app/schemas.py: use Pydantic v2 ConfigDict(from_attributes=True) instead of orm_mode/class Config")
@@ -384,7 +384,7 @@ def verify_candidate(
     record(
         "fastapi_contract",
         not fastapi_issues,
-        "FastAPI entrypoint includes CORSMiddleware, routes, /healthz, and Pydantic v2 schemas."
+        "FastAPI entrypoint includes CORSMiddleware, routes, /health, and Pydantic v2 schemas."
         if not fastapi_issues
         else "FastAPI contract issues: " + "; ".join(fastapi_issues),
     )

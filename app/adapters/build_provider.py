@@ -126,7 +126,7 @@ class HttpBuildServiceClient:
                 follow_redirects=False,
                 trust_env=False,
             ) as client:
-                response = await client.get(f"{self.base_url}/healthz", headers=self._headers())
+                response = await client.get(f"{self.base_url}/health", headers=self._headers())
             response.raise_for_status()
             return response.json()
         except Exception as exc:

@@ -50,7 +50,7 @@ def main() -> None:
     print("=" * 72)
     print(f"  API Base URL : http://{settings.app_host}:{settings.app_port}/")
     print(f"  API Docs     : http://{settings.app_host}:{settings.app_port}/docs")
-    print(f"  Health Check : http://{settings.app_host}:{settings.app_port}/healthz")
+    print(f"  Health Check : http://{settings.app_host}:{settings.app_port}/health")
     print(f"  Model Mode   : {mode}")
     print(f"  Ollama Check : {ollama_status}")
     print("=" * 72)

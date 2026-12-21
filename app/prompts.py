@@ -89,7 +89,7 @@ Objective:
    - ALWAYS include a visible **Accessibility Controls** panel (High Contrast, Text Size A-/A/A+, Readable Spacing, Reduce Motion, Underline Links, Keyboard Shortcuts) in the architecture and acceptance checks.
 
 4. REST API CONTRACT:
-   - Complete `/api/v1/<domain_resource>` CRUD routes (`GET`, `POST`, `GET /{id}`, `PUT /{id}`, `DELETE /{id}`), query params for search/filter/sort when useful, optional `/api/v1/<domain_resource>/summary` when quantitative stats make sense, and `GET /healthz`.
+   - Complete `/api/v1/<domain_resource>` CRUD routes (`GET`, `POST`, `GET /{id}`, `PUT /{id}`, `DELETE /{id}`), query params for search/filter/sort when useful, optional `/api/v1/<domain_resource>/summary` when quantitative stats make sense, and `GET /health`.
    - When DPDP or GDPR is active, also include `/api/v1/privacy/notice`, `/api/v1/privacy/consent`, `/api/v1/privacy/consent/withdraw`, `/api/v1/privacy/export`, and `/api/v1/privacy/erase` operating cleanly without requiring login.
 
 5. PAGES & 3 LOGICAL BATCHES:
@@ -188,11 +188,11 @@ Objective:
      * SQLAlchemy 2.x ORM / parameterized queries ONLY (never raw SQL f-strings). Call `Base.metadata.create_all(bind=engine)` at startup so tables are created automatically.
      * NEVER call `eval()` or `exec()`! For calculators/expressions, write a safe `ast.parse(expr, mode="eval")` evaluator with an explicit operator allowlist (`+`, `-`, `*`, `/`, `%`, unary +/-).
      * Include `CORSMiddleware` allowing `http://localhost:5173` and `http://127.0.0.1:5173`.
-     * Clean consistent REST routes (NO mismatched trailing slashes): `GET /healthz`, `GET/POST /api/v1/<resource>`, `GET/PUT/DELETE /api/v1/<resource>/{id}`, optional `GET /api/v1/<resource>/summary` when meaningful, plus privacy endpoints (`/api/v1/privacy/notice`, `/api/v1/privacy/consent`, `/api/v1/privacy/consent/withdraw`, `/api/v1/privacy/export`, `/api/v1/privacy/erase`) when DPDP/GDPR is active — using a standalone `ConsentPreference` table (NO fake `users` FK unless accounts were requested!).
+     * Clean consistent REST routes (NO mismatched trailing slashes): `GET /health`, `GET/POST /api/v1/<resource>`, `GET/PUT/DELETE /api/v1/<resource>/{id}`, optional `GET /api/v1/<resource>/summary` when meaningful, plus privacy endpoints (`/api/v1/privacy/notice`, `/api/v1/privacy/consent`, `/api/v1/privacy/consent/withdraw`, `/api/v1/privacy/export`, `/api/v1/privacy/erase`) when DPDP/GDPR is active — using a standalone `ConsentPreference` table (NO fake `users` FK unless accounts were requested!).
      * Valid Python syntax (`ast.parse` clean). Return HTTP 201 on create, 404 on unknown ID, 422 on invalid payload.
    - `backend/seed.py` & `backend/tests/test_api.py`:
      * `backend/seed.py`: include `import os`, import ORM models directly `from app.main import Base, SessionLocal, engine, <Model>` (NEVER `from backend.app.models`), NEVER call `eval()`, and insert 5-8 realistic domain records idempotently (skip if rows already exist).
-     * Pytest suite using `TestClient` covering `/healthz`, full CRUD lifecycle, and HTTP 422 validation.
+     * Pytest suite using `TestClient` covering `/health`, full CRUD lifecycle, and HTTP 422 validation.
    - `frontend/package.json`:
      * ALLOWED ONLY: `"vue"`, `"vue-router"`, `"vite"`, `"@vitejs/plugin-vue"`, `"typescript"`, `"vue-tsc"` (semver ranges only; NO git/http/file URLs).
      * Safe single-command `scripts` ONLY (`"dev": "vite"`, `"build": "vite build"`, `"preview": "vite preview"`, `"typecheck": "vue-tsc --noEmit"`). NO `&&`, NO lifecycle hooks.
@@ -268,7 +268,7 @@ Common Static Check -> Exact Fix Map:
 - "dependencies:frontend/package.json" -> Valid JSON with ONLY `vue`, `vue-router`, `vite`, `@vitejs/plugin-vue`, `typescript`, `vue-tsc` (semver ranges) and safe single scripts (`vite`, `vite build`, `vite preview`, `vue-tsc --noEmit`). No `&&`, no lifecycle hooks.
 - "dependencies:backend/requirements.txt" -> ONLY `fastapi`, `python-multipart`, `uvicorn`, `pydantic`, `sqlalchemy`, `alembic`, `psycopg`, `pytest`, `httpx` with no flags or URLs.
 - "vue_sfc_syntax" -> Fix unbalanced `<template>`, `<script>`, or `<style>` tags.
-- "fastapi_contract" -> Add `CORSMiddleware` (allowing `http://localhost:5173`), `GET /healthz`, route decorators, or replace `orm_mode`/`class Config` with `ConfigDict(from_attributes=True)`.
+- "fastapi_contract" -> Add `CORSMiddleware` (allowing `http://localhost:5173`), `GET /health`, route decorators, or replace `orm_mode`/`class Config` with `ConfigDict(from_attributes=True)`.
 - "python_runtime_safety" -> Add missing `import os`, define `get_db()` before `Depends(get_db)`, import every referenced Pydantic schema from `app.schemas` (never `backend.app.*` or missing `app.models`), guard SQLite `connect_args={"check_same_thread": False}` with `if DATABASE_URL.startswith("sqlite")`, and replace any `eval()`/`exec()` with safe `ast.parse(..., mode="eval")`.
 - "frontend_secret_safety" -> Remove any API keys or Gemini endpoint URLs from `frontend/`.
 - "preview_safety" -> Remove external scripts/links/fetch/XHR/WebSocket/sendBeacon/CSP overrides from `frontend/preview.html`.

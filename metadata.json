@@ -1,4 +1,0 @@
-{
-  "name": "Site Studio Agent Orchestrator",
-  "description": "Bounded six-agent orchestration service for Vue.js + FastAPI + PostgreSQL prototypes with human approval gates and static verification."
-}

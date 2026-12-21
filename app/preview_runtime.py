@@ -330,7 +330,7 @@ class LocalPreviewManager:
                         f"GET /v1/runs/{safe_id}/preview (no backend DB needed for self-contained previews)."
                     )
             raise PreviewRuntimeError(
-                f"Generated backend did not pass GET /healthz within {self.startup_timeout_seconds:g}s.{hint}{detail}"
+                f"Generated backend did not pass GET /health within {self.startup_timeout_seconds:g}s.{hint}{detail}"
             )
 
         if run_seed and (is_fresh_db or bool(self.database_url_override)):
@@ -342,7 +342,7 @@ class LocalPreviewManager:
 
     async def _wait_for_health(self, session: PreviewSession) -> bool:
         deadline = time.monotonic() + self.startup_timeout_seconds
-        url = f"http://127.0.0.1:{session.port}/healthz"
+        url = f"http://127.0.0.1:{session.port}/health"
         async with httpx.AsyncClient(
             timeout=2.0,
             follow_redirects=False,
@@ -380,7 +380,7 @@ class LocalPreviewManager:
             async with httpx.AsyncClient(
                 timeout=2.0, follow_redirects=False, trust_env=False
             ) as client:
-                resp = await client.get(f"http://127.0.0.1:{session.port}/healthz")
+                resp = await client.get(f"http://127.0.0.1:{session.port}/health")
                 health = "ok" if resp.status_code == 200 else f"http_{resp.status_code}"
         except httpx.RequestError:
             health = "unreachable"
@@ -408,7 +408,7 @@ class LocalPreviewManager:
         if method_upper not in _ALLOWED_PROXY_METHODS:
             raise PreviewRuntimeError(f"Unsupported HTTP method for preview proxy: {method_upper}")
         cleaned = _validate_proxy_path(sub_path)
-        target_path = "/healthz" if cleaned == "healthz" else f"/api/{cleaned}"
+        target_path = "/health" if cleaned == "health" else f"/api/{cleaned}"
         # SSRF guard: strictly connects only to the allocated loopback port for this run_id
         url = f"http://127.0.0.1:{session.port}{target_path}"
         if query_string:

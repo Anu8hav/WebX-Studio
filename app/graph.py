@@ -53,7 +53,7 @@ DEFAULT_GENERATION_BATCHES: list[dict[str, Any]] = [
             "backend/tests/test_api.py",
             "README.md",
         ],
-        "notes": "Include CORSMiddleware allowing http://localhost:5173, GET /healthz, /api/v1/... CRUD, and privacy endpoints if active.",
+        "notes": "Include CORSMiddleware allowing http://localhost:5173, GET /health, /api/v1/... CRUD, and privacy endpoints if active.",
     },
     {
         "id": "batch_2_frontend_core",
@@ -508,6 +508,7 @@ def build_graph(
         return state.get("compliance_profile") or resolve_compliance_profile(state.get("prompt", ""), "auto")
 
     async def supervisor(state: AgentState) -> dict[str, Any]:
+        started = time.monotonic()
         profile = _active_profile(state)
         adapter_mode = getattr(model, "mode", "custom")
         await _emit(
@@ -532,6 +533,7 @@ def build_graph(
             SupervisorOutput,
             use_coding_llm=False,
         )
+        _trace(state, "supervisor", "completed", started)
         return {
             "compliance_profile": profile,
             "supervisor_summary": result.summary,
@@ -540,6 +542,7 @@ def build_graph(
         }
 
     async def architect(state: AgentState) -> dict[str, Any]:
+        started = time.monotonic()
         profile = _active_profile(state)
         is_revision = bool(state.get("plan_revise"))
         await _emit(
@@ -605,6 +608,7 @@ def build_graph(
             if is_revision
             else "Plan is ready for human review.",
         )
+        _trace(state, "architecture", "revised" if is_revision else "planned", started)
         return {
             "compliance_profile": profile,
             "plan": plan_data,
@@ -666,6 +670,7 @@ def build_graph(
         }
 
     async def generator(state: AgentState) -> dict[str, Any]:
+        started = time.monotonic()
         run_id = state["run_id"]
         profile = _active_profile(state)
         compliance_block = format_compliance_prompt_block(profile)
@@ -712,6 +717,7 @@ def build_graph(
                 meta = dict(getattr(model, "last_call_meta", {}) or {})
                 meta["summary"] = patch_bundle.summary
                 checkpoint_store.record_batch(run_id, "revision_patch", validated_patches, meta)
+            _trace(state, "code_generation", "revised", started)
             return {
                 "candidate": candidate,
                 "status": "verifying",
@@ -856,6 +862,7 @@ def build_graph(
         validate_candidate_paths([file["path"] for file in candidate])
         if checkpoint_store:
             checkpoint_store.mark_status(run_id, "generated", None)
+        _trace(state, "code_generation", "generated", started)
         return {
             "candidate": candidate,
             "completed_batches": completed_batches,
@@ -1036,6 +1043,7 @@ def build_graph(
         }
 
     async def quality(state: AgentState) -> dict[str, Any]:
+        started = time.monotonic()
         profile = _active_profile(state)
         await _emit(
             progress,
@@ -1081,6 +1089,13 @@ def build_graph(
                 "awaiting_review",
                 "Verified candidate is ready for human review and live preview.",
             )
+        _trace(
+            state,
+            "code_quality",
+            "blocking_found" if blocking else "passed",
+            started,
+            error_category="blocking_quality_finding" if blocking else "",
+        )
         return {
             "quality_review": review,
             "status": "repairing" if blocking else "awaiting_review",
@@ -1141,8 +1156,10 @@ def build_graph(
         }
 
     async def stop_failed(state: AgentState) -> dict[str, Any]:
+        started = time.monotonic()
         if checkpoint_store:
             checkpoint_store.mark_status(state["run_id"], "failed", "verification_failed")
+        _trace(state, "stop_failed", "failed", started, error_category="verification_failed")
         await _emit(
             progress,
             state,

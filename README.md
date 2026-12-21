@@ -1,8 +1,8 @@
-# Site Studio Orchestrator
+# Site Studio Agent Orchestrator
 
-An enterprise-structured six-agent web application orchestrator locked to the **Vue.js 3 (Vite) + FastAPI + PostgreSQL** stack — built primarily in **Python (`.py`)** with **FastAPI + LangGraph + SQLite checkpoints** for your local system and **Ollama (`qwen2.5-coder:7b`)**, with instant sandboxed **live preview** and ZIP export.
+A headless six-agent web application orchestrator locked to the **Vue.js 3 (Vite + TypeScript) + FastAPI + SQLAlchemy (SQLite local / PostgreSQL production)** stack — implemented in **Python (`.py`)** with **FastAPI + LangGraph + SQLite checkpoints**, hybrid **Ollama (`qwen2.5-coder:7b`) + Gemini API** routing, redacted **LangSmith** tracing, sandboxed **live preview**, and ZIP export.
 
-## Start Here (Local Python — Recommended)
+## Quick Start (Local Python)
 
 ### Windows (PowerShell)
 ```powershell
@@ -10,7 +10,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-# Edit .env to set OLLAMA_BASE_URL=http://127.0.0.1:11434 for live qwen2.5-coder:7b
+# Edit .env to configure OLLAMA_BASE_URL, optional GEMINI_API_KEY, and optional LANGSMITH_TRACING/LANGSMITH_API_KEY
 python run_local.py
 ```
 
@@ -20,14 +20,14 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env to set OLLAMA_BASE_URL=http://127.0.0.1:11434 for live qwen2.5-coder:7b
+# Edit .env to configure OLLAMA_BASE_URL, optional GEMINI_API_KEY, and optional LANGSMITH_TRACING/LANGSMITH_API_KEY
 python run_local.py
 ```
 
 Open:
-- **Studio Workspace UI (Prompt + Code + Live Preview)**: `http://127.0.0.1:8000/`
-- **API Docs (Swagger)**: `http://127.0.0.1:8000/docs`
-- **Health Check**: `http://127.0.0.1:8000/healthz`
+- **API Base**: `http://127.0.0.1:8001/`
+- **API Docs (Swagger)**: `http://127.0.0.1:8001/docs`
+- **Health Check**: `http://127.0.0.1:8001/health`
 
 Run tests:
 ```bash
@@ -35,34 +35,46 @@ pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
-> **Note about AI Studio Cloud Preview**: Because AI Studio's hosted preview container runs Node.js 22 only, a small TypeScript mirror (`server.ts` + `src/`) stays alongside the Python app so the workspace renders live inside AI Studio. When you download the ZIP to run locally, **use the Python `.py` files (`python run_local.py`)** — no Node.js is needed for the orchestrator.
-
-## Documentation (Read Inside the App's Docs Tab or Here)
-- [`docs/END_TO_END_PLAYBOOK.md`](docs/END_TO_END_PLAYBOOK.md) — **Master checklist (Start here).** Every command from `git clone` through local run, Docker, live preview, and testing.
-- [`docs/COMPLETE_LOCAL_GUIDE.md`](docs/COMPLETE_LOCAL_GUIDE.md) — Detailed install guide, `.env` reference table, every `.py` file explained, and troubleshooting.
+## Documentation
+- [`docs/END_TO_END_PLAYBOOK.md`](docs/END_TO_END_PLAYBOOK.md) — Master checklist from clone through local run, Docker, live preview, and testing.
+- [`docs/COMPLETE_LOCAL_GUIDE.md`](docs/COMPLETE_LOCAL_GUIDE.md) — Install guide, `.env` reference table, module overview, and troubleshooting.
 - [`docs/WORKFLOW_WALKTHROUGH.md`](docs/WORKFLOW_WALKTHROUGH.md) — Stage-by-stage walkthrough of the six-agent pipeline and human approval gates.
 - [`docs/LOCAL_OLLAMA_SETUP.md`](docs/LOCAL_OLLAMA_SETUP.md) — Pull, tune, and verify local **`qwen2.5-coder:7b`**.
-- [`docs/LIVE_PREVIEW_ARCHITECTURE.md`](docs/LIVE_PREVIEW_ARCHITECTURE.md) — Complete Docker Compose + Tier 1 & Tier 2 live preview guide.
+- [`docs/LIVE_PREVIEW_ARCHITECTURE.md`](docs/LIVE_PREVIEW_ARCHITECTURE.md) — Live preview runner, `httpx` proxy, and Docker Compose guide.
+- [`docs/SERVICE_INTEGRATION_CONTRACT.md`](docs/SERVICE_INTEGRATION_CONTRACT.md) — Adapter contract for persistence and build providers.
 
 ## Python Project Layout
 ```text
-run_local.py               # One-command local launcher (checks Python 3.11+, starts Uvicorn)
-requirements.txt           # Python dependencies (FastAPI, LangGraph, httpx, Pydantic, pytest)
+run_local.py                 # Local launcher (checks Python 3.11+, starts Uvicorn on port 8001)
+requirements.txt             # Runtime Python dependencies
+requirements-dev.txt         # Dev/test dependencies
+Dockerfile                   # Production container (HEALTHCHECK -> /health)
+docker-compose.yml           # Orchestrator compose config
+docker-compose.preview.yml   # Optional preview compose config
+.env.example                 # Environment variable template (Ollama, Gemini, LangSmith, DB)
 app/
-  main.py                  # FastAPI server, SSE stream, ZIP export, docs, UI mounting
-  settings.py              # Environment configuration (.env)
-  schemas.py               # Strict Pydantic v2 contracts
-  policy.py                # Vue+FastAPI+Postgres gate, path checks, allowlists
-  prompts.py               # Six CO-STAR prompts tuned for qwen2.5-coder:7b
-  graph.py                 # LangGraph StateGraph with SQLite checkpoints & 2 human gates
-  model.py                 # OllamaStructuredModel + LocalPreviewModel fallback
-  preview_templates.py     # Zero-build preview.html & starter bundle fallback generator
-  verification.py          # Static-only verifier with real Python ast.parse syntax check
-  store.py                 # SQLite WAL RunStore with idempotency & event sequencing
-  zip_export.py            # Safe in-memory ZIP archive builder
+  main.py                    # FastAPI app, /health, SSE progress stream, preview proxy, ZIP export
+  settings.py                # Environment-driven Settings (.env)
+  schemas.py                 # Strict Pydantic v2 contracts
+  policy.py                  # Stack gate, path normalization, dependency allowlists
+  compliance.py              # India DPDP Act 2023 & EU GDPR compliance checks
+  prompts.py                 # Six CO-STAR agent prompts with diverse design archetypes & WCAG 2.1 AA
+  graph.py                   # LangGraph StateGraph with SQLite checkpoints & 2 human gates
+  llm_router.py              # Hybrid Ollama + Gemini free-tier router with per-role temperatures
+  model.py                   # Structured model adapters
+  checkpoints.py             # Batch checkpoint storage
+  preview_runtime.py         # No-Docker live preview runner (SQLAlchemy SQLite/Postgres + httpx proxy)
+  verification.py            # Static verifier (ast.parse, runtime safety, /health, a11y, compliance)
+  store.py                   # SQLite WAL RunStore with idempotency & event sequencing
+  zip_export.py              # Safe in-memory ZIP archive builder
+  adapters/
+    tracing.py               # Redacted LangSmith HTTP trace exporter (POST /runs)
+    persistence.py           # Local SQLite vs remote Workspace Service adapter
+    build_provider.py        # Static / HTTP / Daytona build provider boundary
+    models.py                # Shared adapter DTOs
 tests/
-  test_orchestration.py    # Unit & end-to-end API tests
-public/                    # Workspace UI (Live Preview, Code, Plan, Agents, Benchmark, Docs)
-benchmark/tasks.json       # Five fixed evaluation tasks
-docs/                      # Complete local, workflow, Ollama, and preview guides
+  test_orchestration.py      # Unit & end-to-end API tests
+benchmark/
+  tasks.json                 # Fixed evaluation tasks
+docs/                        # Local, workflow, Ollama, preview, and integration docs
 ```

@@ -3,4 +3,18 @@
 __pycache__/
 .pytest_cache/
 state/
+checkpoints/
 *.py[cod]
+*.log
+
+# Hosted preview environment files (skip when pushing raw Python repo)
+.aistudio/
+node_modules/
+dist/
+public/
+server.ts
+package.json
+package-lock.json
+tsconfig.json
+bun.lock
+metadata.json

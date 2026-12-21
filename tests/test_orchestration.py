@@ -197,8 +197,8 @@ def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = 
                 "from fastapi.middleware.cors import CORSMiddleware\n"
                 "app = FastAPI()\n"
                 'app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])\n'
-                '@app.get("/healthz")\n'
-                'def healthz(): return {"status": "ok"}\n'
+                '@app.get("/health")\n'
+                'def health(): return {"status": "ok"}\n'
                 '@app.get("/api/v1/items")\n'
                 'def list_items(): return []\n'
                 '@app.post("/api/v1/items", status_code=201)\n'
@@ -212,7 +212,7 @@ def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = 
         {"path": "backend/migrations/001_init.sql", "content": "CREATE TABLE items (id SERIAL PRIMARY KEY, name TEXT NOT NULL);\n"},
         {"path": "backend/migrations/README.md", "content": "# Migrations\n\nSchema initialized via SQLAlchemy Base.metadata.create_all.\n"},
         {"path": "backend/seed.py", "content": "# Seed data fixture\n"},
-        {"path": "backend/tests/test_api.py", "content": "def test_healthz():\n    assert True\n"},
+        {"path": "backend/tests/test_api.py", "content": "def test_health():\n    assert True\n"},
         {
             "path": "frontend/package.json",
             "content": '{"name":"test-app","private":true,"scripts":{"dev":"vite","build":"vite build"},"dependencies":{"vue":"^3.5.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-vue":"^5.2.0"}}',
@@ -399,7 +399,7 @@ class ApiWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             application = create_app(Settings(state_dir=Path(directory)), _FakeModel())
             with TestClient(application) as client:
-                self.assertEqual(client.get("/healthz").status_code, 200)
+                self.assertEqual(client.get("/health").status_code, 200)
                 self.assertEqual(client.get("/v1/meta").status_code, 200)
                 self.assertEqual(client.get("/v1/benchmark/tasks").status_code, 200)
 
@@ -953,6 +953,128 @@ class PreviewRuntimeTests(unittest.TestCase):
             "backend/seed.py": "from app.main import SessionLocal\n",
         }
         self.assertEqual(_check_python_runtime_safety(healthy), [])
+
+    def test_langsmith_redacted_export_and_graceful_fallback(self) -> None:
+        import time
+        import uuid
+        from unittest.mock import MagicMock, patch
+
+        from app.adapters.tracing import RedactedTracer, redact_text
+        from app.settings import Settings
+
+        self.assertEqual(redact_text("key lsv2_pt_abc123def456ghi789"), "key [REDACTED_SECRET]")
+        self.assertEqual(redact_text("LANGSMITH_API_KEY=secretvalue"), "[REDACTED_SECRET]")
+
+        # Disabled when LANGSMITH_TRACING=False even if API key is present
+        disabled_tracer = RedactedTracer(
+            Settings(langsmith_tracing=False, langsmith_api_key="lsv2_test_secret_1234567890")
+        )
+        with patch("app.adapters.tracing.httpx.Client") as mock_client_cls:
+            disabled_span = disabled_tracer.record_span(
+                run_id="run-disabled-1",
+                project_id="proj-1",
+                node="supervisor",
+                status="completed",
+                started_monotonic=time.monotonic(),
+            )
+            mock_client_cls.assert_not_called()
+        self.assertFalse(disabled_span["langsmith_exported"])
+        self.assertEqual(
+            disabled_tracer.get_run_traces("run-disabled-1")["tracing_status"],
+            "local_sanitized_only",
+        )
+
+        # Enabled + HTTP 202 exports sanitized metadata with valid UUID trace_id
+        enabled_tracer = RedactedTracer(
+            Settings(
+                langsmith_tracing=True,
+                langsmith_api_key="lsv2_test_secret_1234567890",
+                langsmith_project="my-proj",
+                langsmith_endpoint="https://api.smith.langchain.com/",
+            )
+        )
+        ok_response = MagicMock(status_code=202)
+        ok_client = MagicMock()
+        ok_client.__enter__.return_value = ok_client
+        ok_client.post.return_value = ok_response
+
+        with patch("app.adapters.tracing.httpx.Client", return_value=ok_client):
+            span = enabled_tracer.record_span(
+                run_id="run-export-1",
+                project_id="proj-1",
+                node="code_generation",
+                status="generated",
+                started_monotonic=time.monotonic(),
+                model="gemini-helium",
+                error_category="user@example.com /home/dev/secret lsv2_pt_abc123def456ghi789",
+            )
+        self.assertTrue(span["langsmith_exported"])
+        ok_client.post.assert_called_once()
+        call_args = ok_client.post.call_args
+        self.assertEqual(call_args.args[0], "https://api.smith.langchain.com/runs")
+        self.assertEqual(call_args.kwargs["headers"]["x-api-key"], "lsv2_test_secret_1234567890")
+        payload = call_args.kwargs["json"]
+        self.assertEqual(payload["session_name"], "my-proj")
+        self.assertTrue(payload["inputs"]["redacted"])
+        uuid.UUID(payload["trace_id"])
+        serialized_payload = str(payload)
+        self.assertNotIn("user@example.com", serialized_payload)
+        self.assertNotIn("/home/dev/secret", serialized_payload)
+        self.assertNotIn("lsv2_pt_abc123def456ghi789", serialized_payload)
+        self.assertNotIn("lsv2_test_secret_1234567890", serialized_payload)
+
+        summary = enabled_tracer.get_run_traces("run-export-1")
+        self.assertEqual(summary["tracing_status"], "active")
+        self.assertEqual(summary["exported_count"], 1)
+
+        # Network exception degrades gracefully without crashing
+        failing_tracer = RedactedTracer(
+            Settings(
+                langsmith_tracing=True,
+                langsmith_api_key="lsv2_test_secret_1234567890",
+            )
+        )
+        fail_client = MagicMock()
+        fail_client.__enter__.return_value = fail_client
+        fail_client.post.side_effect = RuntimeError("network down")
+        with patch("app.adapters.tracing.httpx.Client", return_value=fail_client):
+            failed_span = failing_tracer.record_span(
+                run_id="run-fail-1",
+                project_id="proj-1",
+                node="testing",
+                status="passed",
+                started_monotonic=time.monotonic(),
+            )
+        self.assertFalse(failed_span["langsmith_exported"])
+        self.assertTrue(
+            failing_tracer.get_run_traces("run-fail-1")["tracing_status"].startswith(
+                "export_failed_local_only"
+            )
+        )
+
+        # HTTP 500 degrades gracefully without crashing
+        http_err_tracer = RedactedTracer(
+            Settings(
+                langsmith_tracing=True,
+                langsmith_api_key="lsv2_test_secret_1234567890",
+            )
+        )
+        err_client = MagicMock()
+        err_client.__enter__.return_value = err_client
+        err_client.post.return_value = MagicMock(status_code=500)
+        with patch("app.adapters.tracing.httpx.Client", return_value=err_client):
+            err_span = http_err_tracer.record_span(
+                run_id="run-err-500",
+                project_id="proj-1",
+                node="debugging",
+                status="repaired",
+                started_monotonic=time.monotonic(),
+            )
+        self.assertFalse(err_span["langsmith_exported"])
+        self.assertEqual(
+            http_err_tracer.get_run_traces("run-err-500")["tracing_status"],
+            "export_failed_local_only (http_500)",
+        )
 
 
 if __name__ == "__main__":

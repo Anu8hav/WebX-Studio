@@ -296,7 +296,7 @@ class RemoteWorkspaceClient:
         return CommitRevisionResult.model_validate(data)
 
     async def healthcheck(self) -> dict[str, Any]:
-        return await self._request("GET", "/healthz")
+        return await self._request("GET", "/health")
 
 
 def create_persistence_adapter(

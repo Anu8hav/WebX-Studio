@@ -72,6 +72,9 @@ class Settings:
     langsmith_project: str = field(
         default_factory=lambda: os.getenv("LANGSMITH_PROJECT", "site-studio-orchestrator").strip()
     )
+    langsmith_endpoint: str = field(
+        default_factory=lambda: os.getenv("LANGSMITH_ENDPOINT", "https://api.smith.langchain.com").strip().rstrip("/")
+    )
 
     # Local Ollama (qwen2.5-coder:7b) runs Supervisor, Architect, Tester, Debugger, and Quality.
     ollama_base_url: str = field(default_factory=_default_ollama_url)
