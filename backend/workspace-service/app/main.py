@@ -2,15 +2,28 @@ import logging
 import threading
 import time
 from collections import defaultdict, deque
+from uuid import UUID
 
 import bcrypt
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from pydantic import ValidationError
 
+from app.b03_service import (
+    PayloadTooLargeError,
+    SnapshotIntegrityError,
+    read_snapshot_files,
+    read_snapshot_manifest,
+)
 from app.config import get_settings
+from app.contracts import (
+    BatchFilesRequest,
+    MAX_BATCH_REQUEST_BYTES,
+    MAX_BATCH_RESPONSE_BYTES,
+)
 from app.database import (
     DatabaseUnavailable,
     auth_session,
@@ -18,6 +31,7 @@ from app.database import (
     get_database_settings,
     runtime_session,
 )
+from app.service_auth import DelegationIdentity, verify_delegation, verify_internal_service_key
 
 settings = get_settings()
 logging.basicConfig(
@@ -177,3 +191,111 @@ def list_projects(
     except DatabaseUnavailable as exc:
         logger.warning("workspace database error: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+def _canonical_id(value: str) -> str:
+    try:
+        return str(UUID(str(value)))
+    except (TypeError, ValueError, AttributeError):
+        raise HTTPException(status_code=422, detail="Invalid request") from None
+
+
+def _source_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail="Source snapshot not available")
+
+
+def _runtime_dsn() -> str:
+    try:
+        runtime_dsn, _ = get_database_settings()
+    except DatabaseUnavailable as exc:
+        logger.warning("database configuration rejected: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return runtime_dsn
+
+
+def _read_failure(exc: Exception) -> HTTPException:
+    if isinstance(exc, LookupError):
+        return _source_not_found()
+    if isinstance(exc, PayloadTooLargeError):
+        return HTTPException(status_code=413, detail="Request too large")
+    if isinstance(exc, SnapshotIntegrityError):
+        logger.warning("snapshot integrity check failed")
+        return HTTPException(status_code=500, detail="Snapshot integrity mismatch")
+    if isinstance(exc, DatabaseUnavailable):
+        logger.warning("workspace database error: %s", exc)
+        return HTTPException(status_code=503, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=422, detail="Invalid request")
+    raise exc
+
+
+@app.get("/projects/{project_id}/files")
+def get_project_files(
+    project_id: str,
+    revision_id: str = Query(...),
+    metadata_only: str | None = Query(default=None),
+    active_file: str | None = Query(default=None),
+    identity: DelegationIdentity = Depends(verify_delegation),
+    _: None = Depends(verify_internal_service_key),
+) -> dict:
+    if metadata_only != "true":
+        raise HTTPException(status_code=422, detail="Invalid request")
+    project_id = _canonical_id(project_id)
+    revision_id = _canonical_id(revision_id)
+    if identity.project_id != project_id or identity.base_revision != revision_id:
+        raise _source_not_found()
+    try:
+        return read_snapshot_manifest(
+            identity.user_id,
+            project_id,
+            revision_id,
+            identity.workspace_id,
+            identity.run_id,
+            identity.base_revision,
+            active_file,
+            _runtime_dsn(),
+        )
+    except (LookupError, PayloadTooLargeError, SnapshotIntegrityError, DatabaseUnavailable, ValueError) as exc:
+        raise _read_failure(exc) from None
+
+
+@app.post("/projects/{project_id}/files/batch", response_model=dict)
+async def get_project_files_batch(
+    project_id: str,
+    request: Request,
+    identity: DelegationIdentity = Depends(verify_delegation),
+    _: None = Depends(verify_internal_service_key),
+) -> JSONResponse:
+    project_id = _canonical_id(project_id)
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BATCH_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Request too large")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    try:
+        payload = BatchFilesRequest.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Invalid request") from None
+    revision_id = str(payload.revision_id)
+    if identity.project_id != project_id or identity.base_revision != revision_id:
+        raise _source_not_found()
+    try:
+        files = read_snapshot_files(
+            identity.user_id,
+            project_id,
+            revision_id,
+            payload.paths,
+            identity.workspace_id,
+            identity.run_id,
+            identity.base_revision,
+            _runtime_dsn(),
+        )
+    except (LookupError, PayloadTooLargeError, SnapshotIntegrityError, DatabaseUnavailable, ValueError) as exc:
+        raise _read_failure(exc) from None
+    response = JSONResponse(content={"files": files})
+    if len(response.body) > MAX_BATCH_RESPONSE_BYTES:
+        raise HTTPException(status_code=413, detail="Response too large")
+    return response

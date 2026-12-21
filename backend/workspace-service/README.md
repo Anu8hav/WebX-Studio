@@ -103,6 +103,17 @@ python -m pip install -r tests/requirements-b02.txt
 RUN_B02_PROOF=1 .venv/bin/python -m pytest -q -s tests/test_b02_source_restore.py
 ```
 
+## I02 read-only Agent contracts
+
+- `GET /projects/{project_id}/files` requires `revision_id=<snapshot UUID>` and `metadata_only=true`; `active_file` is optional. It returns the Agent `ProjectManifest` shape with file hashes, byte sizes, language metadata and `source_hash`, but no source content.
+- `POST /projects/{project_id}/files/batch` accepts `{"revision_id": "<snapshot UUID>", "paths": [...]}` and returns `{"files": [{"path", "content", "content_hash"}]}`. It reads exact snapshot-pinned file revisions and verifies SHA-256 before returning anything.
+- Both routes require `X-Internal-Service-Key` and a narrow RS256 `X-Delegation` JWT. The public verification key and policy are configured server-side; there is no token-issuing endpoint and the Agent never receives a signing key.
+- Delegated identity is derived only from verified claims. Caller-supplied user/workspace/admin headers are ignored; membership, project/workspace relationship and run binding are rechecked through the restricted runtime role with `is_platform_admin=false`.
+- Read limits: 25 paths per batch, 240 characters per path, 64 KiB request body, 400 KB response payload and 1000 manifest entries.
+- `source_hash` follows `AI_Web/app/adapters/models.py::compute_source_hash`: canonical sorted `path`/`content_hash` pairs, JSON with `ensure_ascii=True`, compact separators and sorted keys, then SHA-256. An empty snapshot hashes `[]`, so `source_hash` is `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945`. B06 must create that initial empty snapshot explicitly; migrations remain unchanged.
+
+New environment variables: `INTERNAL_SERVICE_KEY`, `DELEGATION_PUBLIC_KEY` (PEM), `DELEGATION_ISSUER`, `DELEGATION_AUDIENCE`, `DELEGATION_AUTHORIZED_SERVICES` and `DELEGATION_READ_SCOPE`.
+
 ## Notes
 - `.env` and `.venv` are ignored by repository `.gitignore`.
 - Errors return safe JSON messages; secrets/stack traces are not exposed to clients.

@@ -4,7 +4,14 @@ from hashlib import sha256
 import json
 from pathlib import PurePosixPath
 from typing import Protocol
+from uuid import UUID
 
+from app.contracts import (
+    MAX_BATCH_PATHS,
+    MAX_MANIFEST_FILES,
+    MAX_PATH_LENGTH,
+    compute_source_hash_from_entries,
+)
 from app.database import runtime_session
 
 BLOCKED_DIRS = {".git", ".next", ".pytest_cache", ".venv", "__pycache__", "dist", "node_modules", "venv"}
@@ -312,3 +319,207 @@ def restore_project(
         "approved_plan": state["approved_plan"],
     }
     return adapter.restore(payload)
+
+
+class SnapshotIntegrityError(Exception):
+    """Stored snapshot or pinned revision failed integrity validation."""
+
+
+class PayloadTooLargeError(Exception):
+    """Request or response exceeds the bounded read limits."""
+
+
+def _read_uuid(value: object) -> str:
+    try:
+        return str(UUID(str(value)))
+    except (TypeError, ValueError, AttributeError):
+        raise ValueError("invalid identifier") from None
+
+
+def _detect_language(path: str) -> str:
+    if path.endswith(".py"):
+        return "python"
+    if path.endswith(".vue"):
+        return "vue"
+    if path.endswith(".ts"):
+        return "typescript"
+    if path.endswith(".js"):
+        return "javascript"
+    if path.endswith(".html"):
+        return "html"
+    if path.endswith(".json"):
+        return "json"
+    if path.endswith(".md"):
+        return "markdown"
+    return "text"
+
+
+def _check_path_length(path: object) -> None:
+    if not isinstance(path, str) or not path or len(path) > MAX_PATH_LENGTH:
+        raise ValueError("invalid source path")
+
+
+def _verify_read_context(
+    conn,
+    *,
+    user_id: str,
+    project_id: str,
+    workspace_id: str,
+    run_id: str,
+) -> None:
+    project = conn.execute(
+        "SELECT workspace_id FROM workspace.projects WHERE id = %s", (project_id,)
+    ).fetchone()
+    if project is None or str(project[0]) != workspace_id:
+        raise LookupError("source snapshot not available")
+    if not conn.execute("SELECT app.is_member(%s)", (workspace_id,)).fetchone()[0]:
+        raise LookupError("source snapshot not available")
+    if conn.execute(
+        "SELECT 1 FROM workspace.workspace_members WHERE workspace_id = %s AND user_id = %s",
+        (workspace_id, user_id),
+    ).fetchone() is None:
+        raise LookupError("source snapshot not available")
+    if conn.execute(
+        "SELECT 1 FROM orchestration.agent_runs "
+        "WHERE id = %s AND project_id = %s AND user_id = %s",
+        (run_id, project_id, user_id),
+    ).fetchone() is None:
+        raise LookupError("source snapshot not available")
+
+
+def _load_snapshot_entries(conn, project_id: str, revision_id: str) -> list[dict]:
+    row = conn.execute(
+        "SELECT manifest FROM workspace.project_snapshots WHERE id = %s AND project_id = %s",
+        (revision_id, project_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("source snapshot not available")
+    try:
+        entries = _validate_manifest(row[0])
+    except (TypeError, ValueError):
+        raise SnapshotIntegrityError("invalid snapshot manifest") from None
+    if len(entries) > MAX_MANIFEST_FILES:
+        raise PayloadTooLargeError("snapshot too large")
+    return entries
+
+
+def _load_pinned_contents(conn, project_id: str, entries: list[dict]) -> dict[str, dict]:
+    if not entries:
+        return {}
+    rows = conn.execute(
+        "SELECT f.file_path, r.revision_number, r.content "
+        "FROM UNNEST(%s::text[], %s::integer[]) AS requested(path, revision) "
+        "JOIN workspace.project_files f ON f.file_path = requested.path "
+        "JOIN workspace.file_revisions r "
+        "ON r.file_id = f.id AND r.revision_number = requested.revision "
+        "WHERE f.project_id = %s AND r.content IS NOT NULL",
+        ([item["path"] for item in entries], [item["revision"] for item in entries], project_id),
+    ).fetchall()
+    by_key = {(row[0], row[1]): row[2] for row in rows}
+    contents: dict[str, dict] = {}
+    for item in entries:
+        content = by_key.get((item["path"], item["revision"]))
+        if not isinstance(content, str):
+            raise SnapshotIntegrityError("source revision missing")
+        if sha256(content.encode("utf-8")).hexdigest() != item["sha256"]:
+            raise SnapshotIntegrityError("snapshot integrity mismatch")
+        contents[item["path"]] = {"content": content, "sha256": item["sha256"]}
+    return contents
+
+
+def read_snapshot_manifest(
+    user_id: str,
+    project_id: str,
+    revision_id: str,
+    workspace_id: str,
+    run_id: str,
+    base_revision: str,
+    active_file: str | None = None,
+    dsn: str | None = None,
+) -> dict:
+    """Return Agent ProjectManifest metadata pinned to an immutable snapshot."""
+    project_id = _read_uuid(project_id)
+    revision_id = _read_uuid(revision_id)
+    if str(base_revision) != revision_id:
+        raise LookupError("source snapshot not available")
+    if active_file is not None:
+        _check_path_length(active_file)
+        active_file = _safe_path(active_file)
+
+    with runtime_session(user_id, dsn, is_platform_admin=False) as conn:
+        _verify_read_context(
+            conn,
+            user_id=user_id,
+            project_id=project_id,
+            workspace_id=str(UUID(str(workspace_id))),
+            run_id=str(UUID(str(run_id))),
+        )
+        entries = _load_snapshot_entries(conn, project_id, revision_id)
+        contents = _load_pinned_contents(conn, project_id, entries)
+    files = [
+        {
+            "path": item["path"],
+            "content_hash": item["sha256"],
+            "size_bytes": len(contents[item["path"]]["content"].encode("utf-8")),
+            "language": _detect_language(item["path"]),
+            "summary": "",
+            "symbols": [],
+        }
+        for item in entries
+    ]
+    return {
+        "project_id": project_id,
+        "revision_id": revision_id,
+        "files": files,
+        "active_file": active_file,
+        "source_hash": compute_source_hash_from_entries(entries),
+    }
+
+
+def read_snapshot_files(
+    user_id: str,
+    project_id: str,
+    revision_id: str,
+    paths: list[str],
+    workspace_id: str,
+    run_id: str,
+    base_revision: str,
+    dsn: str | None = None,
+) -> list[dict]:
+    """Return exact pinned file revisions after full snapshot integrity validation."""
+    project_id = _read_uuid(project_id)
+    revision_id = _read_uuid(revision_id)
+    if str(base_revision) != revision_id:
+        raise LookupError("source snapshot not available")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_BATCH_PATHS:
+        raise PayloadTooLargeError("invalid batch size")
+    for path in paths:
+        _check_path_length(path)
+    safe_paths = _validate_paths(paths)
+
+    with runtime_session(user_id, dsn, is_platform_admin=False) as conn:
+        _verify_read_context(
+            conn,
+            user_id=user_id,
+            project_id=project_id,
+            workspace_id=str(UUID(str(workspace_id))),
+            run_id=str(UUID(str(run_id))),
+        )
+        entries = _load_snapshot_entries(conn, project_id, revision_id)
+        by_path = {item["path"]: item for item in entries}
+        requested = []
+        for safe_path in safe_paths.values():
+            if safe_path not in by_path:
+                raise LookupError("source snapshot not available")
+            requested.append(by_path[safe_path])
+        contents = _load_pinned_contents(conn, project_id, requested)
+
+    files = [
+        {
+            "path": path,
+            "content": contents[path]["content"],
+            "content_hash": contents[path]["sha256"],
+        }
+        for path in sorted(set(safe_paths.values()))
+    ]
+    return files
