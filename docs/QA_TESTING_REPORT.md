@@ -242,3 +242,51 @@ This report reflects the tests actually executed and does not treat blocked or i
 
 \*\*QA Status: PARTIALLY COMPLETED – Outstanding UI verification and database acceptance testing remain.\*\*
 
+## 6. Playwright Automation Testing
+
+Playwright automation was configured using Chromium.
+
+Test execution:
+- Command: npx playwright test -c QA/playwright.config.ts
+- Total tests: 9
+- Passed: 9
+- Failed: 0
+
+Coverage:
+- Homepage loading
+- Navigation header visibility
+- Projects page loading
+- Homepage responsive layout at five viewport sizes
+- Uncaught JavaScript errors
+
+## 7. Additional Frontend Findings
+
+Manual testing identified the following issues for developer investigation:
+
+1. Draft button appears unresponsive.
+2. Publish button appears unresponsive.
+3. Sidebar scrolls with the page instead of remaining independently accessible.
+4. Preview toolbar options overflow on mobile.
+5. Workspace file explorer items are not clickable.
+
+AI generation was unavailable in the preview environment.
+
+## 8. Database Testing Status
+
+Migration checksum validation for migrations 0001–0005 passed.
+
+Full database acceptance testing could not be completed because Docker Desktop could not start its Linux engine in the Personal VM environment. The nested virtualization / Hyper-V limitation blocked PostgreSQL container startup.
+
+Database security, isolation, and concurrency tests remain unexecuted.
+
+## 9. Final QA Summary
+
+- Frontend lint: Passed.
+- TypeScript validation: Passed.
+- Production build: Passed.
+- Manual responsive checks: Completed.
+- Playwright automation: 9 passed, 0 failed.
+- Database migration checksums: Passed.
+- Full database acceptance tests: Blocked.
+- Five frontend findings documented for developer investigation.
+- Dependency audit: Two vulnerabilities reported; no forced downgrade applied.
