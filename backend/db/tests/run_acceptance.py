@@ -32,6 +32,27 @@ def run(*args, sql=None):
     return result.stdout.strip()
 
 
+def verify_preserved_files():
+    for path, expected in PRESERVED.items():
+        actual = hashlib.sha256((DB / path).read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
+        if actual != expected:
+            raise RuntimeError(f"Preservation checksum failed: {path}")
+    print("PASS: original schema and migrations 0001-0005 LF-canonical checksums")
+
+
+def apply_sql_files(container, paths, logs):
+    for path in paths:
+        relative = path.relative_to(DB).as_posix()
+        result = subprocess.run(
+            ["docker", "exec", container, "psql", "-X", "-U", "acceptance_owner",
+             "-d", "acceptance", "-v", "ON_ERROR_STOP=1", "-f", "/acceptance/" + relative],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+        (logs / (path.name + ".log")).write_text(result.stdout, encoding="utf-8")
+        if result.returncode:
+            raise RuntimeError(f"{relative} failed:\n" + result.stdout[-6000:])
+        print("PASS: " + relative)
+
+
 class Connection:
     def __init__(self, container, role, password):
         self.process = subprocess.Popen(
@@ -156,11 +177,7 @@ def connection_tests(container, admin):
 
 
 def main():
-    for path, expected in PRESERVED.items():
-        actual = hashlib.sha256((DB / path).read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
-        if actual != expected:
-            raise RuntimeError(f"Preservation checksum failed: {path}")
-    print("PASS: original schema and migrations 0001-0005 LF-canonical checksums")
+    verify_preserved_files()
     container = "sitestudio-final-" + secrets.token_hex(4)
     log_root = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
     log_root = log_root / "Temp" / "opencode" if os.name == "nt" else log_root
@@ -191,16 +208,11 @@ def main():
         if not version.startswith("16."):
             raise RuntimeError("Expected PostgreSQL 16, got " + version)
         print("PostgreSQL " + version)
-        for path in sorted((DB / "migrations").glob("*.sql")) + sorted((DB / "tests").glob("*_test.sql")):
-            relative = path.relative_to(DB).as_posix()
-            result = subprocess.run(
-                ["docker", "exec", container, "psql", "-X", "-U", "acceptance_owner",
-                 "-d", "acceptance", "-v", "ON_ERROR_STOP=1", "-f", "/acceptance/" + relative],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
-            (logs / (path.name + ".log")).write_text(result.stdout, encoding="utf-8")
-            if result.returncode:
-                raise RuntimeError(f"{relative} failed:\n" + result.stdout[-6000:])
-            print("PASS: " + relative)
+        apply_sql_files(
+            container,
+            sorted((DB / "migrations").glob("*.sql")) + sorted((DB / "tests").glob("*_test.sql")),
+            logs,
+        )
         connection_tests(container, admin)
         print("ALL DATABASE ACCEPTANCE TESTS PASSED; logs: " + str(logs))
     finally:

@@ -1,10 +1,10 @@
-# Workspace Service (B01 foundation)
+# Workspace Service (B01 foundation; current B02 source proof)
 
-Minimal runnable FastAPI service for Site Studio. B01 provides liveness/docs/config only.
+FastAPI service plus test-only source round-trip proof for Site Studio. B01 provides liveness/docs/config. Current B02 proves source persistence, restoration and ZIP export; the earlier projects API is preserved as partial B04/B05/B06.
 
 ## Scope
-- Includes: FastAPI app metadata, env config, configurable CORS, `GET /health`, OpenAPI/Swagger, safe error handling, minimal logging, health tests.
-- Excludes (later milestones): DB connectivity, auth, workspace/project endpoints, agent/build services, Redis, Docker.
+- Includes: FastAPI app metadata, env config, configurable CORS, `GET /health`, OpenAPI/Swagger, safe error handling, minimal logging, health tests; Basic authentication through `app.auth_lookup`; transaction-local runtime identity; `GET /projects`; B02 source-tree persistence/restore/ZIP proof tests.
+- Excludes (later milestones): production ZIP endpoints, project creation, agent/build services, Redis, Docker packaging, browser-facing frontend wiring.
 
 ## Requirements
 - Python 3.11+ (verified with Python 3.11.9).
@@ -19,6 +19,11 @@ Copy `.env.example` to `.env` and adjust values. No credentials required.
 - `ENVIRONMENT` - environment label (e.g. development).
 - `LOG_LEVEL` - Python log level (INFO, DEBUG, etc.).
 - `CORS_ORIGINS` - comma-separated allowed origins (explicit; no wildcard default).
+- `RUNTIME_DATABASE_DSN` - DSN for `site_studio_runtime`; never exposed to browsers.
+- `AUTH_DATABASE_DSN` - DSN for `site_studio_auth`; only `app.auth_lookup` is called through it.
+- `AUTH_FAILURE_LIMIT`, `AUTH_FAILURE_WINDOW_SECONDS` - per-process Basic-auth failure ceiling.
+
+Both DSNs are required for `/projects`. `GET /health` stays public and liveness-only.
 
 ## Setup (Windows PowerShell 5.1)
 ```powershell
@@ -60,6 +65,15 @@ cd /path/to/Webx-Studio/backend/workspace-service
 
 Health confirms application liveness only (no DB/agent readiness).
 
+### Preserved prior work (partial B04/B05/B06): projects API
+- `GET /projects` requires HTTP Basic credentials (`email` as username).
+- Credentials are verified with `app.auth_lookup` on the auth connection; passwords are checked with bcrypt outside SQL.
+- Project reads use a separate runtime connection inside a transaction with `app.user_id` and `app.is_platform_admin=false`; no identity or admin flag is accepted from the caller.
+- Missing, inactive, erased or wrong-credential accounts get the same `401 Invalid credentials`.
+- Responses expose real DB columns: `id`, `workspace_id`, `created_by`, `name`, `description`, `framework`, `status`, `created_at`, `updated_at`.
+- The failure limiter is per service process. Use TLS and a shared limiter before multi-instance production use.
+- The retained frontend client still expects its provisional `ProjectSummary` shape and is not connected; do not set its base URL against this API yet.
+
 ## Tests
 ```powershell
 Set-Location D:\projects\Webx-Studio\backend\workspace-service
@@ -68,6 +82,23 @@ Set-Location D:\projects\Webx-Studio\backend\workspace-service
 ```bash
 cd /path/to/Webx-Studio/backend/workspace-service
 .venv/bin/python -m pytest -q
+```
+
+The default suite needs no database. The preserved projects-API integration test reuses `backend/db/tests/run_acceptance.py` to provision a disposable PG16 cluster, applies migrations `0001`–`0005` and every existing SQL suite, then exercises FastAPI against the real `site_studio_auth` and `site_studio_runtime` roles:
+
+```bash
+cd /path/to/Webx-Studio/backend/workspace-service
+RUN_DB_INTEGRATION=1 .venv/bin/python -m pytest -q tests/test_projects_db.py
+```
+
+### Current B02 source round-trip proof
+
+Gated test; no production endpoint or frontend change. It provisions disposable PG16, applies the approved migrations untouched, writes a reviewed Vue + FastAPI + PostgreSQL task-manager source tree through `site_studio_runtime`, then verifies revisions, rollback, isolation, restart persistence, SHA-256 restore/ZIP equality, manifests, FastAPI CRUD and `vite build`. Srudeep's generated application was not available locally; only the handoff confirming the stack was present.
+
+```bash
+cd /path/to/Webx-Studio/backend/workspace-service
+python -m pip install -r tests/requirements-b02.txt
+RUN_B02_PROOF=1 .venv/bin/python -m pytest -q -s tests/test_b02_source_restore.py
 ```
 
 ## Notes

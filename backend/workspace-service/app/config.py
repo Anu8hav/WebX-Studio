@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     environment: str = "development"
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    runtime_database_dsn: str = ""
+    auth_database_dsn: str = ""
+    auth_failure_limit: int = Field(default=5, ge=1)
+    auth_failure_window_seconds: int = Field(default=60, ge=1)
 
     model_config = SettingsConfigDict(
         env_file=".env",

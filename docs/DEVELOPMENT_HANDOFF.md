@@ -1,67 +1,74 @@
 # Site Studio development handoff
 
-Updated 2026-12-21. Branch: `feat/backend-api`. This branch starts from `origin/develop` at `b16f651`.
+Updated 2026-12-21. Branch: `feat/backend-api`; base: `origin/develop` at `b16f651`.
 
-## Current status
+## Accepted status
 
-- Frontend: existing Next.js prototype in `frontend/`. It runs independently; the active WebX UI still uses local state. Its retained API client is disconnected until `NEXT_PUBLIC_PLATFORM_API_BASE_URL` is set and matching endpoints exist.
-- Database: PostgreSQL 16 schema and migrations `0001`–`0005` are committed. See `backend/db/README.md` and `DATABASE_CONTEXT.md` for the effective schema and security contract. The migration files were not changed during B01.
-- Workspace Service: B01 FastAPI foundation in `backend/workspace-service/`. It provides `GET /health`, `/docs`, `/openapi.json`, environment configuration, explicit CORS origins, safe client error responses, and logging. Health means application liveness only; it does not check the database or agent.
-- Integration: no database connection, authentication, project API, Agent Service, Build Service, Redis, or frontend connection yet.
+- **B01 complete.** FastAPI foundation in `backend/workspace-service/`: health, docs, config, CORS, safe errors, logging.
+- **B02 complete and technically accepted.** Test-only source persistence, restoration and ZIP export proof in `backend/workspace-service/tests/`. No production ZIP endpoint, frontend change, agent integration or Daytona integration.
+- **B04/B05/B06 partially implemented.** Earlier database-backed `GET /projects`, Basic auth through `site_studio_auth`/`app.auth_lookup`, bcrypt verification outside SQL, and runtime transaction-local identity are preserved but not complete milestones.
+- **Database unchanged.** Approved migrations `0001`–`0005` are committed and must not be modified. `backend/db/README.md` remains the authoritative role and identity contract.
+- **Frontend unchanged.** Existing Next.js prototype runs independently; no API wiring was added.
+- No implementation deliverables have been received from Srudeep. Work independently with in-repository fixtures; do not search Downloads or directories outside this repository.
 
-## Next task and blockers
+## Actual changed files
 
-B02 should introduce the first database-backed Workspace Service capability. Read the final role and transaction-local identity contract in `backend/db/README.md` before choosing connections or endpoints. Define the API and authentication boundary before exposing tenant data. There is no B01 blocker. Docker Desktop is needed only to provision or test PostgreSQL locally.
+Modified:
+- `backend/db/tests/run_acceptance.py`
+- `backend/workspace-service/.env.example`
+- `backend/workspace-service/README.md`
+- `backend/workspace-service/app/config.py`
+- `backend/workspace-service/app/main.py`
+- `backend/workspace-service/requirements.txt`
+- `docs/DEVELOPMENT_HANDOFF.md`
 
-## Resume on another Windows machine
+New:
+- `backend/workspace-service/tests/requirements-b02.txt`
+- `backend/workspace-service/tests/source_fixture_b02.py`
+- `backend/workspace-service/tests/test_b02_source_restore.py`
+- `backend/workspace-service/tests/test_projects.py`
+- `backend/workspace-service/tests/test_projects_db.py`
+- `backend/workspace-service/tests/test_source_fixture_filters.py`
 
-Prerequisites: Git, Python 3.11 or newer, Node.js and npm compatible with `frontend/package.json`, and Docker Desktop for PostgreSQL 16 work. From a PowerShell 5.1 terminal:
+No migration files were changed.
 
-```powershell
-git clone https://github.com/Anu8hav/Site-Studio.git
-Set-Location .\Site-Studio
-git fetch origin
-git switch --track origin/feat/backend-api
+## Test commands and evidence
 
-Set-Location .\backend\workspace-service
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-.\.venv\Scripts\python -m pytest -q
-.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+From `backend/workspace-service`:
+
+```bash
+.venv/bin/python -m pytest -q
+# 24 passed, 4 skipped
+
+RUN_DB_INTEGRATION=1 RUN_B02_PROOF=1 .venv/bin/python -m pytest -q
+# 28 integration tests passed
 ```
 
-Open `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/docs`. Run the frontend in another terminal:
+From repository root:
 
-```powershell
-Set-Location .\Site-Studio\frontend
-npm ci
-npm run dev
+```bash
+python3 backend/db/tests/run_acceptance.py
+# all migrations/SQL suites plus 5 concurrent TCP checks passed on PG16.16
 ```
 
-The `Set-Location` path above assumes the second terminal starts in the clone's parent directory. If it starts elsewhere, use the clone's absolute path. The frontend defaults to port 3000.
+B02 proof details:
+- 18/18 source-file SHA-256 values matched across original, DB, restoration and ZIP extraction.
+- Sample: `README.md = b1f2ce31d9919f069306ab6df86b3c25501e497e7cb2609641449f8324b8678e`.
+- Restored Vue app: `npm install` and `vite build` passed.
+- Restored FastAPI app: CRUD created and read 6 PostgreSQL tasks.
+- Verified revisions, atomic rollback, cross-workspace read/write denial, container restart persistence, manifest inclusion, and exclusion of secrets/dependencies/caches/unsafe paths.
 
-## Database provisioning and migrations
+## Schema gaps identified for B03
 
-The database is independent of B01. Docker Desktop must be running. From the repository root, provision a disposable PostgreSQL 16 container and apply migrations in order:
+- Project-wide snapshots: PARTIAL via `workspace.projects` + `workspace.project_files`/`workspace.file_revisions`; no snapshot entity or project-wide revision id.
+- Conversation history and approved plans: ABSENT.
+- Application database metadata: ABSENT.
+- Sandbox restoration metadata: ABSENT.
+- Build-to-source revision mapping: ABSENT.
+- Binary source assets: `content`/`storage_uri` are text; no `bytea`, so binaries need external object storage.
 
-```powershell
-$Name = "sitestudio-pg16-local-$([guid]::NewGuid().ToString('N').Substring(0,8))"
-$Pw = "ph_$([guid]::NewGuid().ToString('N').Substring(0,12))"
-docker run -d --name $Name -e POSTGRES_USER=ph1 -e POSTGRES_PASSWORD=$Pw -e POSTGRES_DB=postgres postgres:16
-docker exec $Name pg_isready -U ph1 -d postgres
-docker exec $Name psql -U ph1 -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE sitestudio;"
-Get-Content .\backend\db\migrations\0001_baseline.sql -Raw | docker exec -i $Name psql -U ph1 -d sitestudio -v ON_ERROR_STOP=1 -f -
-Get-Content .\backend\db\migrations\0002_integrity.sql -Raw | docker exec -i $Name psql -U ph1 -d sitestudio -v ON_ERROR_STOP=1 -f -
-Get-Content .\backend\db\migrations\0003_rbac_rls.sql -Raw | docker exec -i $Name psql -U ph1 -d sitestudio -v ON_ERROR_STOP=1 -f -
-Get-Content .\backend\db\migrations\0004_privacy.sql -Raw | docker exec -i $Name psql -U ph1 -d sitestudio -v ON_ERROR_STOP=1 -f -
-Get-Content .\backend\db\migrations\0005_security_final.sql -Raw | docker exec -i $Name psql -U ph1 -d sitestudio -v ON_ERROR_STOP=1 -f -
-```
+Do not invent columns or modify approved migrations without review.
 
-For a fresh disposable acceptance run instead, use `python backend/db/tests/run_acceptance.py` from the root. See `backend/db/README.md` for role provisioning, verification, cleanup, and existing-data migration caveats. The commands above create a local database only; they do not transfer data from this machine.
+## Next milestone
 
-## Configuration
-
-`backend/workspace-service/.env.example` lists all B01 environment variables: `APP_NAME`, `APP_DESCRIPTION`, `APP_VERSION`, `ENVIRONMENT`, `LOG_LEVEL`, and `CORS_ORIGINS`. Copy it to ignored `.env` and set explicit allowed origins. B01 requires no database credential or API key. `NEXT_PUBLIC_PLATFORM_API_BASE_URL` is an optional frontend variable for the retained API client; the active prototype does not use that client yet. Keep any real credentials outside Git.
-
-Local `.env` files, virtual environments, `node_modules`, caches, Docker container state, and local database contents do not transfer through Git. Recreate them on the new machine.
+B03: database gap analysis and necessary schema extensions. Do not implement B03 in this session. Commit and push this checkpoint to feat/backend-api only. Do not merge into develop or begin B03 without approval.
