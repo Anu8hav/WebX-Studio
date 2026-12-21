@@ -1,0 +1,2 @@
+# Test-only dependency for the restored generated application smoke test.
+sqlalchemy==2.1.10

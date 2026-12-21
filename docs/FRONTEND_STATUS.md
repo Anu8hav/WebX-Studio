@@ -1,6 +1,6 @@
 # Site Studio frontend status
 
-Updated 2026-12-20. Branch: `feat/frontend-enhancements`; central baseline `1c1d34b`. Frontend-only, uncommitted work awaiting human review.
+Updated 2026-12-21. Branch: `feat/frontend-final-fixes`; starting HEAD `2d0ba08`. The workspace enhancement changes described below are uncommitted. Existing documentation edits were preserved. No backend changes, branch changes, staging, commits, pushes or merges were performed.
 
 ## Implemented
 
@@ -10,26 +10,37 @@ Updated 2026-12-20. Branch: `feat/frontend-enhancements`; central baseline `1c1d
 - Accessible native project-card buttons, skip link, visible focus, mobile navigation with Escape/focus restoration, reduced-motion behavior and 12 source contrast tests against actual migrated tokens.
 - Preserved local project creation/search, file panel, dynamically loaded client-only Monaco editing, terminal tabs, sidebar controls and static preview/device toggles.
 - Fixed inherited mobile topbar overlap: Preview is now reachable by an ordinary click at 390×844.
+- Completed local project ZIP export through the existing `frontend/src/lib/download-project.ts`: exact current editable files and nested paths, export notes and metadata. UTF-8 flags, safe path/artifact checks and buffer typing are verified by regression tests.
+- Completed viewport-bound shell, independent sidebar/workspace scrolling, mobile drawer, focus containment, Escape/overlay/close behavior and desktop collapse.
+- Files remains hidden by default. Explorer selection and per-file/per-project edits survive hiding, preview/code changes and reopening projects within the session. Available snapshot files replace inert placeholder rows; unavailable components are not invented.
+- Preview frames have responsive container-based sample layouts, mobile/desktop widths and maximization. Labels explicitly identify a static sample, not generated-code execution.
+- Completed existing 85–200% font-scale preference: pre-paint initialization, hydration-safe state, persistent keyboard-accessible controls, reset and focus restoration. Interface/Monaco text scales; sample website typography does not. Enlarged header navigation uses its existing disclosure to avoid overlap.
+- Fixed both reproduced React effect-state lint errors and ZIP `BlobPart` TypeScript errors without suppression or unsafe casts.
+- Added honest disconnected-auth UI: header now says `Sign Up`, Settings includes a disabled `Log out` action with the integration boundary documented in the UI. No fake session or logout flow was introduced.
+- Added persistent High contrast and Wide spacing preferences using pre-paint data attributes and token overrides. The Accessibility panel now contains font controls, both preference toggles, and Reset to default; Escape, outside click, and toolbar toggle dismiss it.
+- Browser metadata now uses `WebX Studio` and the compact `/webx-logo.svg` favicon.
+- Focused Chrome work verified title/favicon behavior and exercised the new settings/auth/accessibility paths, but the ad-hoc 18-case matrix did not complete cleanly because of brittle mobile workspace navigation in the temporary harness; it is not counted as passing evidence.
 - No application dependency, backend, database, AI orchestration, sandbox or API-contract changes. Font license terms/copyright notices included; original design attribution preserved.
 
 ## Current verification
 
-See [FRONTEND_ENHANCEMENTS_REPORT.md](FRONTEND_ENHANCEMENTS_REPORT.md) for source mapping, architecture, skills, security findings, commands and limitations.
+See [FRONTEND_FINAL_FIXES_REPORT.md](FRONTEND_FINAL_FIXES_REPORT.md) for this implementation and fresh evidence. [FRONTEND_ENHANCEMENTS_REPORT.md](FRONTEND_ENHANCEMENTS_REPORT.md) remains the historical source-migration report.
 
 | Check | Result |
 |---|---|
-| `npm ci` | Passed; existing peer warnings and audit findings noted below. |
-| `npm run lint` | Passed, no errors/warnings. |
+| `npm run lint` | Passed. |
 | `npx tsc --noEmit` | Passed. |
-| `npm run build` | Passed, Next.js 16.5.3/Turbopack. |
+| `npm run build` | Passed, Next.js 16.5.3/Turbopack; all preserved routes generated. |
 | Header contrast tests | 12 passed, 0 failed. |
-| Production Chrome browser checks | 36 passed, 0 failed. |
-| Console warnings/errors and uncaught/hydration errors | 0 in the tested scenarios. |
-| Horizontal document overflow | None in 30 recorded source/target measurements. |
+| ZIP regression tests | 4 passed, 0 failed. |
+| Production Chrome browser checks | 48 passed, 0 failed. |
+| Console warnings/errors and uncaught/hydration errors | 0 in the six tested viewport/theme flows. |
+| Horizontal document/main overflow | None in the recorded layouts, including 110/125/150/200% preview, 200% workspace/files/home and pre-hydration saved 200%. |
+| Dependency install/audit | Not rerun; no dependency changes. Historical advisories below remain unassessed. |
 
-Browser coverage: 1920×1080 desktop, 390×844 mobile, 820×1180 tablet; light/dark themes; initial/system/saved themes, persistence, blocked storage, pre-hydration surface, keyboard skip/focus, all header links, mobile menu, disconnected auth notice, local project creation/search/reopening, Monaco keyboard edits and retention, terminal tabs, sidebar collapse, preview/code/device controls and all four baseline URLs.
+Fresh browser coverage: 1920×1080 desktop, 390×844 mobile, 820×1180 tablet in light/dark; short-height sidebar scrolling, drawer keyboard/focus/close actions, hidden Files and folder controls, actual keyboard Monaco edits across files/projects, ZIP contents/CRC verification with Python's independent ZIP reader, preview widths/container reflow/maximization, font limits/reset/keyboard/persistence/storage failures/pre-hydration, visible focus and all four preserved URLs.
 
-Evidence: `docs/frontend-enhancements/browser-results.json`, six accessibility snapshots, repeatable `browser-check.mjs`, and 26 new screenshots in `docs/frontend-enhancements/screenshots/`. Updated Vite source captures are included beside Next.js captures. Title geometry matches across six home comparisons; no visual-similarity percentage is claimed.
+Fresh evidence: `docs/frontend-final-fixes/browser-results.json`, six accessibility snapshots and 18 screenshots. Repeat with `docs/frontend-enhancements/workspace-check.mjs` using an installed Playwright module and production server on port 3200. Historical `browser-check.mjs`, its results and earlier screenshots are unchanged; their source-comparison tests were not rerun or relabeled.
 
 ## Routes and integration boundaries
 
@@ -47,9 +58,10 @@ Preserved client/contracts: `frontend/src/lib/api/client.ts` and `contracts.ts`,
 ## Remaining limitations
 
 - Projects/edits are in memory; refresh loses them. Preview is a static sample and does not execute editor content.
+- ZIP download exports available in-memory source, including `app/(marketing)/page.tsx`. Missing imported sample components are explicitly documented; this is not a complete runnable app. File-path filtering is not a content secret scanner; do not paste credentials into exported source.
 - AI, authentication, publishing, terminal execution, persistence and real runtime remain disconnected. No fake authenticated state or backend success was introduced.
 - Local project names are still prototype identity; shared prompt state remains inherited debt. Real API IDs/contracts are preserved separately.
-- `npm audit`: two existing package findings (high DOMPurify, moderate Monaco through DOMPurify). Review before release; no forced downgrade applied.
+- Historical `npm audit` reported two package findings (high DOMPurify, moderate Monaco through DOMPurify). Audit was not rerun here; review before release. No forced downgrade applied.
 - Browser coverage is Chrome-only, not a complete assistive-technology or Lighthouse/axe audit. Source contrast tests cover header pairs only.
 - `next-dev-loop` could not pass preflight because `agent-browser` is unavailable; no global tool was installed. Production browser checks used installed Playwright instead.
 - Future strict CSP must authorize the fixed inline theme bootstrap. Live OS-theme changes and cross-tab preference synchronization are not implemented.
@@ -59,4 +71,4 @@ Preserved client/contracts: `frontend/src/lib/api/client.ts` and `contracts.ts`,
 
 `docs/WEBX_MIGRATION_REPORT.md` and `docs/webx-migration/` are unchanged historical evidence for the earlier migration. Their old branch/status and pixel metrics do not describe this enhancement pass.
 
-All current enhancement work remains unstaged and uncommitted on `feat/frontend-enhancements`. No branch switch, cherry-pick, merge, commit, push or PR creation was performed.
+Current branch remains `feat/frontend-final-fixes` at `2d0ba08`. Implementation, tests, fresh evidence and documentation changes are uncommitted. No branch switch, stash, reset, cherry-pick, merge, commit, push, deployment or PR creation was performed in this implementation pass.

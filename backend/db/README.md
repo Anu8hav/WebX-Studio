@@ -9,11 +9,15 @@ Scope: PostgreSQL schema artifacts for Site Studio. Original `schema.sql` is pre
 - `migrations/0003_rbac_rls.sql` — RBAC + RLS (least-privilege roles, workspace isolation, worker scope, identity boundary). Transactional.
 - `migrations/0004_privacy.sql` — privacy lifecycle, consent history, scoped export/correction, erasure, retention holds, processor confirmation and restricted audit evidence. Reuses existing tables; transactional.
 - `migrations/0005_security_final.sql` — dedicated authentication interface and login-bound, job-level worker authorization. Previous migrations remain unchanged.
+- `migrations/0006_backend_integration.sql` — conversation, plan, snapshot and build provenance extension.
+- `migrations/0007_backend_integrity.sql` — integrity, manifest and provenance hardening.
+- `migrations/0008_application_databases.sql` — generated-application database metadata, dedicated provisioner and build sandbox reference. Additive only.
 - `tests/0002_integrity_test.sql` — reproducible positive/negative integrity tests.
 - `tests/0003_rbac_rls_test.sql` — RBAC/RLS regression tests using real non-superuser runtime roles.
 - `tests/0004_privacy_test.sql` — privacy positive/negative tests under runtime, worker and readonly roles; fixtures roll back.
 - `tests/0005_security_final_test.sql` — final credential separation and worker assignment/forgery regressions.
-- `tests/run_acceptance.py` — standard-library runner: fresh PG16, all migrations/suites, checksum checks and five concurrent authenticated TCP sessions.
+- `tests/0006_backend_integration_test.sql`, `tests/0007_backend_integrity_test.sql`, `tests/0008_application_databases_test.sql` — service and generated-database regression suites.
+- `tests/run_acceptance.py` — standard-library runner: fresh PG16, all migrations/suites, checksum checks, 0007→0008 upgrade proof and five concurrent authenticated TCP sessions.
 
 ## Prerequisites
 - Docker Desktop running.
@@ -28,15 +32,39 @@ python backend/db/tests/run_acceptance.py
 ```
 
 The runner creates a uniquely named disposable `postgres:16` container, generates
-all passwords at runtime, applies migrations `0001`–`0005` with `ON_ERROR_STOP=1`,
+all passwords at runtime, applies migrations `0001`–`0008` with `ON_ERROR_STOP=1`,
 and runs **every** `*_test.sql` suite. It then tests five simultaneous TCP sessions:
 two runtime connections, two distinct worker logins and one authentication connection.
 It verifies transaction-local identity on commit/rollback, pooled-backend reuse,
 independent admin flags, forged worker context, and live assignment revocation.
-Original schema and migration `0001`–`0005` LF-canonical checksums are pinned in the runner.
+It also upgrades a separate 0007 database with existing project data to 0008.
+Original schema and migration `0001`–`0008` LF-canonical checksums are pinned in the runner.
 The container is removed on success or failure; logs remain in an isolated directory
 under the approved OpenCode temp directory on Windows (system temp on macOS/Linux).
 Startup readiness is bounded; test failures are never automatically retried.
+
+### Application database provisioning contract (0008)
+
+`workspace.application_databases` stores one association per project. Database and
+role names are unique and immutable; `project_id` is the primary key and a
+`RESTRICT` foreign key to `workspace.projects`. Lifecycle is
+`pending → provisioning → (ready|failed)`, `ready → deleting → deleted`, with
+`failed → provisioning|deleting`. `deleted` is terminal. Project deletion fails
+while a non-deleted row exists; a confirmed `deleted` row is removed by the
+project-delete trigger. Primary key and unique constraints reject concurrent
+duplicate provisioning.
+
+Only `site_studio_app_provisioner` has DML and `secret_ref` access. It has no
+`CREATEDB`, `CREATEROLE`, `SUPERUSER` or `BYPASSRLS`. Runtime and readonly roles
+can read non-secret columns only; auth and worker keep their existing privileges
+and get no new access. Every write is checked by existing membership helpers
+using the verified `app.user_id`; there is no platform-admin bypass.
+
+`secret_ref` is an opaque pointer, not a credential. Use values such as
+`secret/store/app-a`. Do not store DSNs, passwords, tokens or key material;
+the check forbids whitespace and assignment syntax. `build.builds.sandbox_id`
+links an opaque sandbox reference to the existing build row. No provisioning
+service, real database creation or sandbox lifecycle is implemented here.
 
 ### Reproducible preservation checksums
 
@@ -46,9 +74,10 @@ before SHA-256. Spaces, tabs, lone CR bytes, encoding and final newlines remain 
 SQL is never trimmed or otherwise normalized. Existing working SQL files are not rewritten.
 
 The schema pin comes from `git show HEAD:backend/db/schema.sql` at `21d07d5`.
-Migration pins come from the reviewed staged-index blobs (`git show :backend/db/migrations/<file>`),
-not working files. These pins are fixed constants: acceptance compares against them and
-never derives or refreshes expected values from the files under test.
+Pins for preserved migrations `0001`–`0007` come from the reviewed staged-index blobs
+(`git show :backend/db/migrations/<file>`); `0008` is pinned from its reviewed new file.
+These pins are fixed constants: acceptance hashes each working file, compares against
+them, and never derives or refreshes expected values from the files under test.
 
 Canonical SHA-256 values:
 
@@ -60,6 +89,9 @@ Canonical SHA-256 values:
 | `0003_rbac_rls.sql` | `BBF705EC8B8E2C653C20EFC1224169A789C2B208BBCE3114FD41B213E5BF6FCD` |
 | `0004_privacy.sql` | `10C41D332F95278DB4F6ACB0326888F519F3354AD0F4D0C61615352BA30ACAFE` |
 | `0005_security_final.sql` | `0D3BF91ABEBBE8CB0279FC572E26CEEF0F67045AD3136DD61CC9BAD605E226D4` |
+| `0006_backend_integration.sql` | `7E5625A407F8ED2DF93802945706D0261E7546A2D00CB3B56754B4519C809D25` |
+| `0007_backend_integrity.sql` | `1511FB41F5AE83098A6A35E810C6E55669E135CE81D67A34DF6E65403D9A42B6` |
+| `0008_application_databases.sql` | `7D645267C5CF7460472450367C9A2A7246E9F3A4AC109CBA78447229F5C538EC` |
 
 ## Reproducible local setup (isolated, disposable)
 Run from repo root (`D:\projects\Webx-Studio`). Uses a unique container name and disposable creds/DB; does **not** touch existing containers/DBs.
