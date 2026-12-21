@@ -45,6 +45,22 @@ def _failed_result(build_request: BuildRequest, category: str, detail: str) -> B
     )
 
 
+async def _json_body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid JSON body",
+        ) from exc
+    if not isinstance(body, dict):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid JSON body",
+        )
+    return body
+
+
 def _build_result(build_request: BuildRequest, result: dict) -> BuildResult:
     checks = result.get("checks", [])
     diagnostics = [
@@ -141,7 +157,7 @@ def create_app(
         length = int(content_length) if content_length else None
         enforce_request_size(length, settings.max_request_bytes)
 
-        body = await request.json()
+        body = await _json_body(request)
         build_request = build_request_from_payload(body)
 
         async with app.state.build_semaphore:
@@ -152,7 +168,7 @@ def create_app(
         dependencies=[Depends(verify_internal_service_key)],
     )
     async def preview_start(request: Request) -> dict:
-        body = await request.json()
+        body = await _json_body(request)
         run_id = body.get("run_id")
         files = body.get("files", []) or []
         sandbox_id = body.get("sandbox_id")
@@ -192,7 +208,7 @@ def create_app(
         dependencies=[Depends(verify_internal_service_key)],
     )
     async def preview_stop(request: Request) -> dict:
-        body = await request.json()
+        body = await _json_body(request)
         run_id = body.get("run_id")
         if not run_id:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="run_id is required")

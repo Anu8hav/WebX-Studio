@@ -38,6 +38,7 @@ class PreviewSession:
     session_id: str
     port: int = PREVIEW_PORT
     expires_at: str = ""
+    expires_at_epoch: float = 0.0
 
 
 class PreviewManager:
@@ -70,7 +71,7 @@ class PreviewManager:
         platform PostgreSQL DSN and never carries platform credentials.
         """
 
-        existing = self._sessions.get(run_id)
+        existing = self._active_session(run_id)
         if existing is not None:
             return self.metadata(existing)
 
@@ -89,6 +90,7 @@ class PreviewManager:
                     sandbox_id=sandbox_id,
                     session_id=f"site-studio-preview-{run_id[:8]}",
                     expires_at=self._expires_at(),
+                    expires_at_epoch=self._expires_at_epoch(),
                 )
                 self._sessions[run_id] = session
                 return self.metadata(session)
@@ -188,12 +190,13 @@ class PreviewManager:
             session_id=session_id,
             port=PREVIEW_PORT,
             expires_at=self._expires_at(),
+            expires_at_epoch=self._expires_at_epoch(),
         )
         self._sessions[run_id] = session
         return self.metadata(session)
 
     def signed_url(self, run_id: str) -> str:
-        session = self._sessions.get(run_id)
+        session = self._active_session(run_id)
         if session is None:
             raise KeyError("No active preview for this run")
         preview = session.sandbox.create_signed_preview_url(
@@ -211,10 +214,19 @@ class PreviewManager:
                 pass
 
     def status(self, run_id: str) -> dict[str, Any]:
-        session = self._sessions.get(run_id)
+        session = self._active_session(run_id)
         if session is None:
             return {"status": "not_started"}
         return self.metadata(session)
+
+    def _active_session(self, run_id: str) -> PreviewSession | None:
+        session = self._sessions.get(run_id)
+        if session is None:
+            return None
+        if session.expires_at_epoch and session.expires_at_epoch <= time.monotonic():
+            self.stop(run_id)
+            return None
+        return session
 
     def metadata(self, session: PreviewSession) -> dict[str, Any]:
         return {
@@ -228,6 +240,9 @@ class PreviewManager:
         return (
             datetime.now(timezone.utc) + timedelta(seconds=self.ttl_seconds)
         ).isoformat()
+
+    def _expires_at_epoch(self) -> float:
+        return time.monotonic() + self.ttl_seconds
 
     def _wait_for_port(
         self,
