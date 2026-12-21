@@ -216,17 +216,20 @@ class HybridLLMRouter:
         instructions: str,
         user_content: str,
         timeout_seconds: float,
+        role: str = "",
     ) -> httpx.Response:
         url = f"{self.gemini_base_url}/{model_id}:generateContent"
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": self.gemini_api_key,
         }
+        temperature = 0.75 if role == "code_generation" else (0.15 if role == "debugging" else 0.45)
         body: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": instructions}]},
             "contents": [{"role": "user", "parts": [{"text": user_content}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
+                "temperature": temperature,
             },
         }
         async with httpx.AsyncClient(
@@ -288,6 +291,7 @@ class HybridLLMRouter:
                         instructions,
                         current_prompt,
                         self.settings.model_timeout_seconds,
+                        role=role,
                     )
                 except httpx.TimeoutException as exc:
                     if transient_retries < 2:

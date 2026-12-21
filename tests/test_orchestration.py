@@ -876,6 +876,30 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertTrue(any("Text Size" in item for item in missing), missing)
         self.assertTrue(any("Escape" in item for item in missing), missing)
 
+    def test_diverse_design_directions_and_no_dashboard_lockin(self) -> None:
+        from app import prompts
+        from app.graph import _suggest_design_direction_hint
+
+        samples = {
+            "portfolio": _suggest_design_direction_hint("Build Alex's personal design portfolio", "run-1"),
+            "hospitality": _suggest_design_direction_hint("Create a cozy bakery and cafe menu site", "run-2"),
+            "editorial": _suggest_design_direction_hint("Build a personal travel blog and journal", "run-3"),
+            "finance": _suggest_design_direction_hint("Build an expense tracker with budgets", "run-4"),
+            "workspace": _suggest_design_direction_hint("Build a sprint task planner kanban board", "run-5"),
+            "storefront": _suggest_design_direction_hint("Build an online ceramic boutique shop", "run-6"),
+            "landing": _suggest_design_direction_hint("Build a conference event showcase site", "run-7"),
+        }
+        archetypes = {v["archetype"] for v in samples.values()}
+        self.assertEqual(len(archetypes), len(samples), f"Expected unique archetypes: {archetypes}")
+        self.assertIn("design_direction", prompts.ARCHITECT)
+        self.assertIn("design_direction", prompts.GENERATOR)
+        # Ensure portfolio prompts can rotate across multiple distinct styles
+        portfolio_styles = {
+            _suggest_design_direction_hint("Build Alex's portfolio", f"run-{i}")["archetype"]
+            for i in range(40)
+        }
+        self.assertGreaterEqual(len(portfolio_styles), 2, portfolio_styles)
+
 
 if __name__ == "__main__":
     unittest.main()

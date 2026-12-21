@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -75,9 +76,160 @@ DEFAULT_GENERATION_BATCHES: list[dict[str, Any]] = [
             "frontend/src/App.vue",
             "frontend/preview.html",
         ],
-        "notes": "Use <script setup lang='ts'>, full WCAG 2.1 AA accessibility, active DPDP/GDPR controls, and polished self-contained preview.html.",
+        "notes": "Use <script setup lang='ts'>, execute contract.design_direction with bespoke visual layout, full visible WCAG 2.1 AA accessibility, active DPDP/GDPR controls, and self-contained preview.html.",
     },
 ]
+
+
+_DESIGN_ARCHETYPES: dict[str, list[dict[str, Any]]] = {
+    "portfolio": [
+        {
+            "archetype": "editorial_portfolio",
+            "theme_mode": "editorial_paper",
+            "layout_structure": "asymmetric_hero_plus_editorial_case_study_grid_and_detail_drawer",
+            "color_palette": "60% #f7f5f0 warm paper, 30% #ebe6dc stone surface & #1d1c1a ink, 10% #b44c2e burnt sienna accent",
+            "typography_pairing": "Georgia, 'Iowan Old Style', serif (display) + system-ui, -apple-system, sans-serif (body) + Consolas, monospace (index numbers)",
+            "hero_treatment": "Left-aligned oversized serif headline with concise bio & availability note on the right, hairline divider below",
+            "collection_pattern": "Alternating 2-column & wide-feature case-study tiles with bespoke inline SVG geometric poster artwork (no static pill clutter)",
+            "crud_placement": "Click any project to open Case Study Detail Drawer with Edit/Delete; subtle header/toolbar 'Manage Projects' toggle for adding new work",
+            "signature_detail": "Bespoke inline SVG abstract cover art per project plus editorial index numbers (01, 02, 03)",
+            "avoid_patterns": ["top KPI counter boxes", "bright blue Edit / red Delete buttons on every card", "dark slate SaaS template", "pill badge clutter"],
+        },
+        {
+            "archetype": "swiss_gallery_portfolio",
+            "theme_mode": "light",
+            "layout_structure": "swiss_masthead_plus_hairline_work_index_and_split_preview",
+            "color_palette": "60% #ffffff crisp canvas, 30% #f2f2f0 surface & #111111 ink, 10% #0f4c5c deep teal accent",
+            "typography_pairing": "'Helvetica Neue', Arial, system-ui, sans-serif (display & body, tight tracking) + ui-monospace, Consolas, monospace (years/indices)",
+            "hero_treatment": "Bold architectural typographic masthead paired with a single inline SVG geometric mark and concise 2-line practice statement",
+            "collection_pattern": "Clean Swiss hairline-divided project rows expanding or opening into a rich split detail modal with SVG showcase art",
+            "crud_placement": "Keep index rows ultra-clean; Edit/Delete inside project detail modal + understated '+ Add Work' action",
+            "signature_detail": "Architectural 1px grid hairlines with subtle hover inversion and tabular year column",
+            "avoid_patterns": ["KPI stat cards", "rounded box grid", "loud red/blue CRUD buttons on cards", "dark neon accents"],
+        },
+        {
+            "archetype": "noir_studio_portfolio",
+            "theme_mode": "high_craft_dark",
+            "layout_structure": "full_bleed_typographic_hero_plus_bento_showcase_and_drawer",
+            "color_palette": "60% #111214 charcoal canvas, 30% #1b1d21 surface & #f3f1ed warm off-white ink, 10% #d6a45b brushed brass accent",
+            "typography_pairing": "Georgia, 'Palatino Linotype', serif (display) + system-ui, sans-serif (body) + ui-monospace, monospace (tabular meta)",
+            "hero_treatment": "Minimalist centered or asymmetric high-contrast serif headline over subtle inline SVG line-art motif",
+            "collection_pattern": "Asymmetric bento showcase (1 hero wide tile + 2 half tiles) with atmospheric SVG compositions and hover reveal caption",
+            "crud_placement": "Manage/Edit/Delete tucked cleanly inside the project Case Study drawer and a subtle 'Studio Mode' toggle",
+            "signature_detail": "Brushed brass accent hairline dividers and full-height bento showcase rhythm",
+            "avoid_patterns": ["bright blue/red buttons", "TOTAL PROJECTS counter strip", "generic #0f172a slate SaaS dashboard", "magenta focus outlines"],
+        },
+    ],
+    "hospitality": [
+        {
+            "archetype": "warm_hospitality",
+            "theme_mode": "warm_light",
+            "layout_structure": "split_hero_plus_curated_category_sections_and_order_drawer",
+            "color_palette": "60% #faf7f2 linen canvas, 30% #f0eae0 parchment & #26201a espresso ink, 10% #2f5233 botanical forest green accent",
+            "typography_pairing": "Georgia, 'Palatino Linotype', serif (display) + 'Segoe UI', system-ui, sans-serif (body)",
+            "hero_treatment": "50/50 split opening with welcoming serif headline, hours/location note, and bespoke inline SVG botanical/culinary vignette",
+            "collection_pattern": "Two-column restaurant menu layout grouped by course with hairline leaders and right-aligned tabular pricing",
+            "crud_placement": "Interactive slide-over Cart/Order drawer for guests; subtle footer/toolbar 'Edit Menu' toggle for staff CRUD",
+            "signature_detail": "Classic dotted/hairline leader lines connecting dish titles to tabular prices",
+            "avoid_patterns": ["dashboard KPI boxes", "admin CRUD buttons on menu items", "cold tech-blue slate palette"],
+        },
+    ],
+    "editorial": [
+        {
+            "archetype": "magazine_journal",
+            "theme_mode": "editorial_paper",
+            "layout_structure": "editorial_masthead_plus_lead_feature_and_two_column_index",
+            "color_palette": "60% #fcfbf8 bright paper, 30% #ede9e0 subtle tint & #1b1b18 ink, 10% #7a2e2e burgundy accent",
+            "typography_pairing": "Georgia, 'Times New Roman', serif (headlines & lead prose) + system-ui, sans-serif (UI controls & metadata)",
+            "hero_treatment": "Centered newspaper/journal masthead with crisp double hairline rule and prominent featured lead article",
+            "collection_pattern": "Editorial reading list with crisp unboxed metadata (`Category · Date · Read time`) and clean SVG header graphics",
+            "crud_placement": "Full article reader modal with subtle Edit/Remove controls inside the reader or 'Write Entry' composer button",
+            "signature_detail": "Double-ruled editorial masthead and comfortable 65ch article typography",
+            "avoid_patterns": ["KPI metric strip", "4-column bordered card grid", "pill badge stacks above titles"],
+        },
+    ],
+    "workspace": [
+        {
+            "archetype": "kanban_workspace",
+            "theme_mode": "light",
+            "layout_structure": "compact_command_bar_plus_kanban_swimlanes_and_focus_drawer",
+            "color_palette": "60% #f6f7f9 cool neutral canvas, 30% #ffffff lane surfaces & #18181b ink, 10% #2563eb cobalt accent",
+            "typography_pairing": "'Segoe UI', system-ui, -apple-system, sans-serif (UI) + ui-monospace, Consolas, monospace (dates & counts)",
+            "hero_treatment": "Compact single-row workspace bar with title, quick inline add trigger, and view switcher (Board / List)",
+            "collection_pattern": "3-column Kanban swimlanes (or switchable Agenda list) with priority text tags and smooth state-move controls",
+            "crud_placement": "Quick-add bar at top of lane + click card to open slide-over detail editor with Delete confirmation",
+            "signature_detail": "Dual Board / List toggle and calm single-level lane elevation without nested borders",
+            "avoid_patterns": ["oversized marketing hero", "giant red/blue buttons on every card", "decorative pulsing dots"],
+        },
+    ],
+    "finance": [
+        {
+            "archetype": "precision_ledger",
+            "theme_mode": "light",
+            "layout_structure": "slim_sidebar_or_top_tabs_plus_svg_chart_and_hairline_ledger_table",
+            "color_palette": "60% #f8fafc porcelain canvas, 30% #ffffff panels & #0f172a ink, 10% #0d7a5f emerald-teal accent",
+            "typography_pairing": "'Segoe UI', system-ui, sans-serif (UI) + ui-monospace, Consolas, monospace (tabular-nums amounts)",
+            "hero_treatment": "Crisp compact title row with period selector, primary '+ Record Entry' action, and clean unboxed tabular summary strip",
+            "collection_pattern": "Inline SVG horizontal bar/donut category breakdown paired with a clean hairline-divided ledger table",
+            "crud_placement": "Clean compact Edit / Delete text-icon actions in each ledger row plus quick-entry modal",
+            "signature_detail": "Real interactive inline SVG category spending chart updating live with every record change",
+            "avoid_patterns": ["bulky card grid for financial rows", "garish neon colors", "unaligned non-tabular numbers"],
+        },
+    ],
+    "storefront": [
+        {
+            "archetype": "botanical_storefront",
+            "theme_mode": "warm_light",
+            "layout_structure": "editorial_split_hero_plus_featured_collection_and_cart_drawer",
+            "color_palette": "60% #f5f4f0 chalk canvas, 30% #e9e6de neutral surface & #1f2421 deep moss ink, 10% #3d6b4f sage-forest accent",
+            "typography_pairing": "Georgia, 'Iowan Old Style', serif (display) + system-ui, sans-serif (body & pricing)",
+            "hero_treatment": "Split showcase highlighting one flagship item with custom inline SVG product silhouette and calm Shop Collection CTA",
+            "collection_pattern": "Open borderless gallery grid resting on soft tinted frames with title + tabular price below and click-to-inspect drawer",
+            "crud_placement": "Slide-over Shopping Bag drawer for customers; understated 'Inventory' toggle in footer/toolbar for CRUD",
+            "signature_detail": "Gallery-clean borderless product framing with crisp hover scale and live subtotal drawer",
+            "avoid_patterns": ["admin KPI stat row", "red Delete buttons on storefront cards", "heavy rounded card borders"],
+        },
+    ],
+    "landing": [
+        {
+            "archetype": "studio_landing",
+            "theme_mode": "light",
+            "layout_structure": "bold_editorial_hero_plus_alternating_bands_numbered_list_and_cta",
+            "color_palette": "60% #ffffff white canvas, 30% #f3f4f6 architectural tint & #141414 charcoal ink, 10% #c2410c terracotta accent",
+            "typography_pairing": "'Segoe UI', 'Helvetica Neue', Arial, sans-serif (display bold, tight tracking) + system-ui, sans-serif (body)",
+            "hero_treatment": "Dominant left-aligned display headline with balanced subcopy, 1 primary CTA, and structured inline SVG visual composition",
+            "collection_pattern": "Alternating editorial sections: numbered capability list (01. / 02. / 03.), timeline/schedule rows, and compact interactive RSVP/inquiry form",
+            "crud_placement": "Public-facing layout first; interactive submissions/registrations managed in a clean tabbed panel or drawer",
+            "signature_detail": "Strong typographic scale rhythm alternating crisp white and soft architectural tint full-width bands",
+            "avoid_patterns": ["generic CRUD dashboard", "floating KPI boxes in hero", "equal-weight rival CTAs"],
+        },
+    ],
+}
+
+
+def _suggest_design_direction_hint(prompt: str, run_id: str) -> dict[str, Any]:
+    """Pick a fresh, domain-appropriate visual archetype hint rotated deterministically per run."""
+    text = (prompt or "").lower()
+    if any(k in text for k in ("portfolio", "designer", "photographer", "resume", "cv", "case stud", "personal site")):
+        genre = "portfolio"
+    elif any(k in text for k in ("restaurant", "cafe", "coffee", "bakery", "menu", "hotel", "bistro", "kitchen", "catering")):
+        genre = "hospitality"
+    elif any(k in text for k in ("blog", "journal", "magazine", "article", "recipe", "wiki", "reading", "book", "docs", "notes")):
+        genre = "editorial"
+    elif any(k in text for k in ("expense", "budget", "finance", "invoice", "accounting", "ledger", "revenue", "salary", "analytics", "inventory", "tracker")):
+        genre = "finance"
+    elif any(k in text for k in ("task", "todo", "kanban", "habit", "planner", "sprint", "project board", "checklist", "study", "schedule")):
+        genre = "workspace"
+    elif any(k in text for k in ("shop", "store", "ecommerce", "e-commerce", "catalog", "product", "boutique", "marketplace", "cart")):
+        genre = "storefront"
+    else:
+        genre = "landing"
+
+    options = _DESIGN_ARCHETYPES[genre]
+    digest = hashlib.sha256(f"{run_id}:{genre}".encode("utf-8")).digest()
+    chosen = dict(options[digest[0] % len(options)])
+    chosen["detected_genre"] = genre
+    return chosen
 
 
 class AgentState(TypedDict, total=False):
@@ -399,13 +551,16 @@ def build_graph(
             if is_revision
             else f"Architecture agent (local Ollama) is planning complex contract & batches ({profile['label']}).",
         )
+        design_hint = _suggest_design_direction_hint(state["prompt"], state["run_id"])
         plan_context: dict[str, Any] = {
             "PRIMARY_USER_REQUEST": state["prompt"],
             "prompt": state["prompt"],
             "domain_rule": (
-                "EVERY page, entity, DB table, KPI, filter, and route MUST belong to PRIMARY_USER_REQUEST. "
-                "Do NOT invent a compliance workspace, SageData, stewards, retention days, or a users table unless explicitly requested."
+                "EVERY page, entity, DB table, visual section, control, and route MUST belong to PRIMARY_USER_REQUEST. "
+                "Do NOT invent a compliance workspace, SageData, stewards, retention days, or a users table unless explicitly requested. "
+                "Commit to a domain-native design_direction — do NOT default to a dark-slate CRUD dashboard with KPI cards and red/blue Edit/Delete buttons."
             ),
+            "suggested_design_direction": design_hint,
             "supervisor_summary": state.get("supervisor_summary", ""),
             "clarifying_questions": state.get("clarifying_questions", []),
             "target": state["stack"],
@@ -436,6 +591,9 @@ def build_graph(
             plan_data["clarifying_questions"] = list(
                 dict.fromkeys(plan_data["clarifying_questions"] + extra_questions)
             )[:6]
+        if not plan_data.get("design_direction") or not (plan_data["design_direction"].get("archetype") or "").strip():
+            plan_data["design_direction"] = _suggest_design_direction_hint(state["prompt"], state["run_id"])
+            plan_data["design_direction"].pop("detected_genre", None)
         if not plan_data.get("batches"):
             plan_data["batches"] = [dict(b, paths=list(b["paths"])) for b in DEFAULT_GENERATION_BATCHES]
         await _emit(
@@ -615,6 +773,11 @@ def build_graph(
                         {
                             "prompt": state["prompt"],
                             "contract": plan,
+                            "design_direction": plan.get("design_direction") or _suggest_design_direction_hint(state["prompt"], run_id),
+                            "creative_diversity_mandate": (
+                                "Build a bespoke visual layout matching design_direction (palette, typography, hero, collection pattern, inline SVG visuals, and clean crud_placement). "
+                                "Do NOT default to a generic dark-slate 3-KPI-card dashboard with loud Edit/Delete buttons on every card."
+                            ),
                             "batch": batch,
                             "compliance_profile": profile,
                             "compliance_rules": compliance_block,
@@ -662,11 +825,12 @@ def build_graph(
                     {
                         "prompt": state["prompt"],
                         "contract": plan,
+                        "design_direction": plan.get("design_direction") or _suggest_design_direction_hint(state["prompt"], run_id),
                         "batch": {
                             "id": "batch_preview_html",
                             "label": "Standalone sandboxed frontend/preview.html",
                             "paths": ["frontend/preview.html"],
-                            "notes": "Build complete self-contained HTML/CSS/JS live preview with zero network calls, WCAG 2.1 AA, and active DPDP/GDPR controls.",
+                            "notes": "Build complete self-contained HTML/CSS/JS live preview executing design_direction with bespoke inline SVG artwork, zero network calls, visible WCAG 2.1 AA Accessibility dialog, and active DPDP/GDPR controls.",
                         },
                         "compliance_profile": profile,
                         "compliance_rules": compliance_block,

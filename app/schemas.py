@@ -57,10 +57,56 @@ class GenerationBatch(StrictModel):
     notes: str = Field(default="", max_length=500)
 
 
+class DesignDirection(StrictModel):
+    archetype: str = Field(
+        default="",
+        max_length=120,
+        description="Domain-native visual archetype, e.g. editorial_portfolio, warm_hospitality, crisp_analytics_ledger, studio_landing, kanban_workspace, museum_gallery.",
+    )
+    theme_mode: Literal["light", "dark", "warm_light", "editorial_paper", "high_craft_dark"] = "light"
+    layout_structure: str = Field(
+        default="",
+        max_length=240,
+        description="Primary spatial architecture, e.g. asymmetric_hero_plus_masonry, sidebar_ledger_plus_chart, split_hero_plus_menu_sections, kanban_columns, editorial_masthead_plus_index.",
+    )
+    color_palette: str = Field(
+        default="",
+        max_length=240,
+        description="60-30-10 color palette with exact hex codes tailored to the domain (avoid repeating default dark slate).",
+    )
+    typography_pairing: str = Field(
+        default="",
+        max_length=180,
+        description="Distinct offline system/editorial font-family pairing (display vs body vs tabular mono).",
+    )
+    hero_treatment: str = Field(
+        default="",
+        max_length=200,
+        description="How the opening viewport is structured (split typographic, full-bleed band, minimal masthead, compact workspace header, etc.).",
+    )
+    collection_pattern: str = Field(
+        default="",
+        max_length=200,
+        description="How domain records are presented (visual case-study tiles with SVG covers, ledger table, timeline, kanban lanes, magazine rows, menu list — NOT always identical bordered boxes).",
+    )
+    crud_placement: str = Field(
+        default="",
+        max_length=200,
+        description="Where Edit/Delete/Create actions live cleanly (e.g. inside detail drawer or subtle Manage mode for portfolios/galleries, inline row actions for trackers/tables).",
+    )
+    signature_detail: str = Field(
+        default="",
+        max_length=200,
+        description="One distinctive visual craft detail (e.g. inline SVG geometric art, hairline editorial rules, interactive SVG chart, alternating band rhythm, split sticky index).",
+    )
+    avoid_patterns: list[str] = Field(default_factory=list, max_length=10)
+
+
 class ArchitectureContract(StrictModel):
     title: str = Field(min_length=3, max_length=120)
     summary: str = Field(min_length=10, max_length=1_000)
     audience: str = Field(min_length=3, max_length=300)
+    design_direction: DesignDirection | None = None
     pages: list[str] = Field(min_length=1, max_length=20)
     entities: list[EntityContract] = Field(min_length=1, max_length=20)
     api_operations: list[ApiOperation] = Field(min_length=1, max_length=60)

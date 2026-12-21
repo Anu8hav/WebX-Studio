@@ -274,7 +274,7 @@ def format_compliance_prompt_block(profile: dict[str, Any] | None) -> str:
     region = active.get("region", "global")
     lines = [
         "SECONDARY COMPLIANCE & ACCESSIBILITY OVERLAY (DO NOT CHANGE THE USER'S APP DOMAIN!):",
-        "- The user's requested app ALWAYS defines the app name, hero heading, KPIs, entities, database tables, filters, and seed records.",
+        "- The user's requested app ALWAYS defines the app name, hero heading, layout, sections, entities, database tables, controls, and seed records.",
         "- NEVER rename the app into a compliance portal/data catalog, and NEVER invent a `users` table, login, KYC, stewards, or retention days unless the user explicitly asked for them.",
         "- Keep privacy notice/consent/rights compact inside the footer + Privacy modal (never overtaking the main workspace).",
         f"- Active profile: {active.get('label', 'Global · WCAG 2.1 AA')} (region={region}, source={active.get('source', 'default_global')})",
