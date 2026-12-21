@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
+import time
 from unittest.mock import Mock, patch
 
+import pytest
+from fastapi.testclient import TestClient
+
 from app.main import create_app
-from app.preview import PreviewManager
+from app.preview import PreviewManager, PreviewSession
 
 
 class FakePreviewManager:
@@ -168,3 +171,22 @@ class TestPreviewManager:
             manager = PreviewManager()
             daytona.assert_not_called()
             assert manager._client is None
+
+    def test_expired_session_is_deleted_and_not_reused(self):
+        client = Mock()
+        session = PreviewSession(
+            sandbox=Mock(),
+            sandbox_id="sbx-expired",
+            session_id="preview-expired",
+            expires_at_epoch=time.monotonic() - 1,
+        )
+        with patch("app.preview.Daytona", return_value=client):
+            manager = PreviewManager(ttl_seconds=60)
+            manager._sessions["run-expired"] = session
+
+            assert manager.status("run-expired") == {"status": "not_started"}
+            client.v0.delete.assert_called_once_with(session.sandbox)
+            assert manager._sessions == {}
+            with pytest.raises(KeyError):
+                manager.signed_url("run-expired")
+            client.v0.delete.assert_called_once()
