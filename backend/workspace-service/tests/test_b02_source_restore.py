@@ -194,7 +194,8 @@ def test_b02_source_persistence_restore_restart_and_export(b02_pg, tmp_path):
         }
     assert len(columns) == 4
     assert all(row[2] == "text" for row in columns)
-    assert not any("conversation" in name or "plan" in name or "sandbox" in name for name in tables)
+    assert {"project_messages", "project_plans", "project_snapshots"}.issubset(tables)
+    assert not any("sandbox" in name for name in tables)
     assert "revision_id" not in build_columns
     print("BINARY: content/storage_uri are text; no bytea column; binary assets require external storage_uri")
     for key, value in SCHEMA_SUPPORT.items():

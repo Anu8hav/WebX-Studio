@@ -260,24 +260,24 @@ BLOCKED_NAMES = {
 
 SCHEMA_SUPPORT = {
     "project_wide_snapshot": (
-        "PARTIAL: workspace.projects plus workspace.project_files/file_revisions; "
-        "no snapshot_id or project-wide revision entity."
+        "PARTIAL: workspace.project_snapshots stores a lightweight manifest pinned to "
+        "workspace.file_revisions; no branching or rollback."
     ),
     "conversation_history_and_approved_plans": (
-        "ABSENT: orchestration.agent_runs has prompt/graph_state and run_events has "
-        "event_data, but no conversation or approved-plan tables/columns."
+        "PARTIAL: orchestration.project_messages and project_plans added by 0006; "
+        "append-only under RLS, no external agent conversation store."
     ),
     "application_database_metadata": (
         "ABSENT: build.schema_migrations records generated migration metadata only; "
         "no application DB URL, credentials reference or database identity column."
     ),
     "sandbox_restoration_metadata": (
-        "ABSENT: worker_login exists on agent_runs/builds for dispatch only; "
-        "no sandbox id, snapshot id or restoration metadata."
+        "ABSENT: deterministic adapter returns a restoration payload; no sandbox "
+        "lifecycle registry or Daytona state (deferred)."
     ),
     "build_to_source_revision_mapping": (
-        "ABSENT: build.builds has project_id/run_id but no file_revisions link; "
-        "revisions are per file and cannot be tied to a build."
+        "PARTIAL: build.builds.source_snapshot_id links a build to project_snapshots; "
+        "revisions remain per file, no per-file build revision table."
     ),
 }
 

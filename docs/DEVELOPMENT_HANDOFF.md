@@ -1,74 +1,95 @@
 # Site Studio development handoff
 
-Updated 2026-12-21. Branch: `feat/backend-api`; base: `origin/develop` at `b16f651`.
+Updated 2026-12-21. Branch: `feat/backend-api`; checkpoint `3db5319b68f45f46447f452d5266848860c82a53`. B03 development checkpoint follows that commit.
 
-## Accepted status
+## Status
 
-- **B01 complete.** FastAPI foundation in `backend/workspace-service/`: health, docs, config, CORS, safe errors, logging.
-- **B02 complete and technically accepted.** Test-only source persistence, restoration and ZIP export proof in `backend/workspace-service/tests/`. No production ZIP endpoint, frontend change, agent integration or Daytona integration.
-- **B04/B05/B06 partially implemented.** Earlier database-backed `GET /projects`, Basic auth through `site_studio_auth`/`app.auth_lookup`, bcrypt verification outside SQL, and runtime transaction-local identity are preserved but not complete milestones.
-- **Database unchanged.** Approved migrations `0001`–`0005` are committed and must not be modified. `backend/db/README.md` remains the authoritative role and identity contract.
-- **Frontend unchanged.** Existing Next.js prototype runs independently; no API wiring was added.
-- No implementation deliverables have been received from Srudeep. Work independently with in-repository fixtures; do not search Downloads or directories outside this repository.
+- **B01 complete.** FastAPI foundation in `backend/workspace-service/`.
+- **B02 complete and technically accepted.** Source persistence/restoration/ZIP export proof. Its pre-B03 schema-gap text was updated after B03 added support.
+- **B03 complete and functional.** Small additive database extension plus service-level integration. No frontend, agent provider or Daytona implementation.
+- **B04/B05/B06 partial.** Earlier DB-backed `GET /projects`, Basic auth and transaction-local identity remain preserved.
+- Approved `schema.sql` and migrations `0001`–`0005` are unchanged; acceptance checksums pass. Only `0006_backend_integration.sql` was added.
 
-## Actual changed files
+## B03 implementation
 
-Modified:
-- `backend/db/tests/run_acceptance.py`
-- `backend/workspace-service/.env.example`
-- `backend/workspace-service/README.md`
-- `backend/workspace-service/app/config.py`
-- `backend/workspace-service/app/main.py`
-- `backend/workspace-service/requirements.txt`
-- `docs/DEVELOPMENT_HANDOFF.md`
+New files:
+- `backend/db/migrations/0006_backend_integration.sql`
+- `backend/db/tests/0006_backend_integration_test.sql`
+- `backend/workspace-service/app/b03_service.py`
+- `backend/workspace-service/tests/test_b03_service_unit.py`
+- `backend/workspace-service/tests/test_b03_database.py`
 
-New:
-- `backend/workspace-service/tests/requirements-b02.txt`
-- `backend/workspace-service/tests/source_fixture_b02.py`
-- `backend/workspace-service/tests/test_b02_source_restore.py`
-- `backend/workspace-service/tests/test_projects.py`
-- `backend/workspace-service/tests/test_projects_db.py`
-- `backend/workspace-service/tests/test_source_fixture_filters.py`
+Updated B02 regression files:
+- `backend/workspace-service/tests/source_fixture_b02.py` (schema support now reflects B03)
+- `backend/workspace-service/tests/test_b02_source_restore.py` (B03 table names no longer treated as absent)
 
-No migration files were changed.
+`0006` adds:
+- `orchestration.project_messages` and `orchestration.project_plans` for append-only conversation and approved plans.
+- `workspace.project_snapshots` with a lightweight JSON manifest pinned to `workspace.file_revisions`.
+- `build.builds.source_snapshot_id` with a same-project composite FK for build-to-source mapping.
+- Missing runtime `INSERT`/`UPDATE` RLS policies on `build.builds` and the column grants for the new provenance column.
+- RLS on every new table: active workspace members only; actor columns fixed to the authenticated identity.
 
-## Test commands and evidence
+`app/b03_service.py` provides `save_sources`, `append_message`, `approve_plan`, `create_snapshot`, `link_build`, `load_project_state` and `restore_project`.
 
-From `backend/workspace-service`:
+## Integration contracts
+
+- **Identity:** every call opens a runtime connection and sets `app.user_id` plus `app.is_platform_admin='false'` with bound, transaction-local values.
+- **Source:** `save_sources(user, project, files, revision)` writes relative text paths and one immutable `file_revisions` row per file.
+- **Reopen:** `load_project_state(user, project)` returns project metadata, ordered conversation, latest approved plan and latest snapshot. RLS hides projects outside the member's workspace.
+- **Continue:** `append_message` and `approve_plan` append only; no update/delete policy exists.
+- **Snapshot:** `create_snapshot` captures the latest content revision per path with SHA-256 in its manifest. `restore_project` resolves the pinned revisions back to exact text content.
+- **Build link:** `link_build` sets `build.builds.source_snapshot_id` idempotently; the FK prevents cross-project snapshots.
+- **Agent boundary:** `AgentAdapter.restore(payload) -> dict`. `DeterministicAgentAdapter` validates payload shape only. Srudeep can implement this later without changing the DB or service. No dependency on his frontend, model provider or internal agent structure.
+
+Payload: `{project_id, snapshot_id, source_revision, files, conversation, approved_plan}`.
+
+## Verification
 
 ```bash
+cd backend/workspace-service
 .venv/bin/python -m pytest -q
-# 24 passed, 4 skipped
+# 35 passed, 5 skipped
 
-RUN_DB_INTEGRATION=1 RUN_B02_PROOF=1 .venv/bin/python -m pytest -q
-# 28 integration tests passed
+RUN_B03_PROOF=1 .venv/bin/python -m pytest -q -s tests/test_b03_database.py
+# 1 passed: real PG16, restricted runtime role, filtered permissions,
+# reopen/continue, snapshot pinning, build mapping, RLS denial
+
+RUN_DB_INTEGRATION=1 RUN_B02_PROOF=1 RUN_B03_PROOF=1 .venv/bin/python -m pytest -q
+# 40 passed
 ```
 
 From repository root:
 
 ```bash
 python3 backend/db/tests/run_acceptance.py
-# all migrations/SQL suites plus 5 concurrent TCP checks passed on PG16.16
+# 0001-0005 checksums, all migrations including 0006, all SQL suites including
+# 0006, and five simultaneous TCP permission checks passed on PG16.16
 ```
 
-B02 proof details:
-- 18/18 source-file SHA-256 values matched across original, DB, restoration and ZIP extraction.
-- Sample: `README.md = b1f2ce31d9919f069306ab6df86b3c25501e497e7cb2609641449f8324b8678e`.
-- Restored Vue app: `npm install` and `vite build` passed.
-- Restored FastAPI app: CRUD created and read 6 PostgreSQL tasks.
-- Verified revisions, atomic rollback, cross-workspace read/write denial, container restart persistence, manifest inclusion, and exclusion of secrets/dependencies/caches/unsafe paths.
+B03 evidence: 4 files restored from the pinned snapshot; Unicode, multiline and empty file preserved; conversation and plan survived reopening; source revisions tracked `1 -> 2`; cross-workspace read/write denied; runtime role verified for all new writes and `build.builds.source_snapshot_id` update.
 
-## Schema gaps identified for B03
+## Remaining limitations
 
-- Project-wide snapshots: PARTIAL via `workspace.projects` + `workspace.project_files`/`workspace.file_revisions`; no snapshot entity or project-wide revision id.
-- Conversation history and approved plans: ABSENT.
-- Application database metadata: ABSENT.
-- Sandbox restoration metadata: ABSENT.
-- Build-to-source revision mapping: ABSENT.
-- Binary source assets: `content`/`storage_uri` are text; no `bytea`, so binaries need external object storage.
+- No real Daytona sandbox lifecycle or restoration call; deterministic adapter only.
+- No Srudeep agent/model implementation yet.
+- No advanced branching, rollback, per-file build revision table, object storage for binaries, persistent generated-app database provisioning or sandbox registry.
+- Conversation and plans are append-only; no moderation, redaction or search API.
+- Build mapping is snapshot-level, not per-file.
+- Runtime remains a trusted backend role; TLS, isolated credentials and the per-process auth limiter are still required.
 
-Do not invent columns or modify approved migrations without review.
+Next integration requirement: implement `AgentAdapter.restore` against the chosen Daytona/agent runtime. B03 checkpoint approved for feature-branch commit and push only. No merge without review.
 
-## Next milestone
+## B03 checkpoint review findings
 
-B03: database gap analysis and necessary schema extensions. Do not implement B03 in this session. Commit and push this checkpoint to feat/backend-api only. Do not merge into develop or begin B03 without approval.
+Resolve before live agent integration or merge:
+- Missing primary keys on the three new tables.
+- Snapshot hash verification and manifest integrity.
+- Windows drive-qualified source path rejection.
+- Privacy erasure coverage for new tables.
+- Concurrent plan revision allocation.
+- Least-privilege grants for append-only tables.
+- Build provenance immutability.
+- Server-controlled message roles.
+
+Passing acceptance tests do not establish production readiness.
