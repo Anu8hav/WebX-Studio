@@ -13,15 +13,27 @@
   display: flex;
   width: 100%;
   min-height: calc(100vh - 68px);
-  overflow: hidden;
   background: var(--bg);
 }
 
+.studio-shell.workspace-active {
+  height: calc(100vh - 68px);
+  min-height: 0;
+  overflow: hidden;
+}
+
 .sidebar {
+  position: sticky;
+  top: 68px;
   display: flex;
   flex: 0 0 208px;
   flex-direction: column;
+  align-self: flex-start;
+  width: 208px;
   min-width: 0;
+  max-height: calc(100vh - 68px);
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 16px 12px 12px;
   border-right: 1px solid var(--stroke);
   background: var(--bg-deep);
@@ -36,12 +48,19 @@
   padding: 0 0 8px 4px;
   border-bottom: 1px solid var(--stroke);
   color: var(--text);
-  font: 700 16px/1.2 var(--display);
+  font: 700 1rem/1.2 var(--display);
 }
 
-.sidebar-collapse-toggle {
+.sidebar-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-collapse-toggle,
+.sidebar-mobile-close,
+.mobile-sidebar-trigger {
   display: grid;
-  justify-self: end;
   flex: 0 0 32px;
   width: 32px;
   height: 32px;
@@ -52,9 +71,33 @@
   color: var(--text-secondary);
 }
 
-.sidebar-collapse-toggle:hover {
+.sidebar-collapse-toggle:hover,
+.sidebar-mobile-close:hover,
+.mobile-sidebar-trigger:hover {
   background: var(--surface-soft);
   color: var(--text);
+}
+
+.sidebar-mobile-close,
+.mobile-sidebar-trigger,
+.sidebar-mobile-overlay {
+  display: none;
+}
+
+.sidebar-mobile-overlay {
+  position: fixed;
+  inset: 68px 0 0;
+  border: 0;
+  padding: 0;
+  background: rgba(27, 22, 48, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 35;
+}
+
+.sidebar-mobile-overlay.open {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .sidebar-nav {
@@ -150,7 +193,12 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: auto;
   background: var(--bg);
+}
+
+.studio-shell.workspace-active .main-content {
+  overflow: hidden;
 }
 
 .page {

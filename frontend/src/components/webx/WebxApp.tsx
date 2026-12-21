@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import {
+  Accessibility,
   Activity,
   ArrowRight,
   BarChart3,
@@ -13,19 +14,26 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
+  Download,
   ExternalLink,
   Eye,
   FileCode2,
   Files,
   Folder,
+  FolderTree,
   GitBranch,
   LayoutDashboard,
   LayoutGrid,
   Layers,
   type LucideIcon,
+  Maximize2,
+  Minimize2,
+  Minus,
   Monitor,
+  PanelLeft,
   Play,
   Plus,
+  RotateCcw,
   Rocket,
   Search,
   Send,
@@ -37,6 +45,7 @@ import {
 } from "lucide-react";
 import SiteHeader from "./SiteHeader";
 import { siteLinks, type SitePage } from "./siteNavigation";
+import { createZipBlob, downloadBlob, slugifyProjectName } from "@/lib/download-project";
 
 /* Monaco is loaded client-only (it touches browser globals) and lazily, so the
    editor bundle is fetched only when the workspace first renders. The loading
@@ -55,6 +64,10 @@ interface Project {
   branch: string;
   updated: string;
 }
+
+const FONT_SCALE_LEVELS = [85, 90, 100, 110, 125, 150, 200] as const;
+type FontScale = (typeof FONT_SCALE_LEVELS)[number];
+const FONT_SCALE_KEY = "site-studio-font-scale";
 
 const projects: Project[] = [
   {
@@ -167,6 +180,7 @@ export default function WebxApp() {
     return () => window.removeEventListener("hashchange", syncPage);
   }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [projectName, setProjectName] = useState("Acme Marketing Site");
   const [projectTitle, setProjectTitle] = useState("");
   const [createdProjects, setCreatedProjects] = useState<Project[]>([]);
@@ -177,13 +191,70 @@ export default function WebxApp() {
   const [activeFile, setActiveFile] = useState("page.tsx");
   const [terminalTab, setTerminalTab] = useState("Terminal");
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
+  const [showFilesPanel, setShowFilesPanel] = useState(false);
+  const [previewMaximized, setPreviewMaximized] = useState(false);
+  const [fontScale, setFontScale] = useState<FontScale>(100);
+  const [showAccessibility, setShowAccessibility] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const [toast, setToast] = useState("");
+  const accessibilityRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!toast) return;
     const id = window.setTimeout(() => setToast(""), 2600);
     return () => window.clearTimeout(id);
   }, [toast]);
+
+  useEffect(() => {
+    try {
+      const saved = Number(localStorage.getItem(FONT_SCALE_KEY));
+      if (FONT_SCALE_LEVELS.includes(saved as FontScale)) {
+        setFontScale(saved as FontScale);
+        document.documentElement.style.setProperty("--app-font-scale", String(saved / 100));
+      }
+    } catch { /* Ignore storage errors; default scale is used. */ }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--app-font-scale", String(fontScale / 100));
+    try {
+      localStorage.setItem(FONT_SCALE_KEY, String(fontScale));
+    } catch { /* Keep scaling usable when storage is unavailable. */ }
+  }, [fontScale]);
+
+  useEffect(() => {
+    if (!showAccessibility) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !accessibilityRef.current?.contains(event.target)) {
+        setShowAccessibility(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowAccessibility(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showAccessibility]);
+
+  useEffect(() => {
+    if (view !== "workspace" && view !== "preview") {
+      setShowFilesPanel(false);
+      setPreviewMaximized(false);
+      setShowAccessibility(false);
+    }
+  }, [view]);
+
+  useEffect(() => {
+    const closeMobileSidebar = () => {
+      if (window.innerWidth > 860) setMobileSidebarOpen(false);
+    };
+    window.addEventListener("resize", closeMobileSidebar);
+    return () => window.removeEventListener("resize", closeMobileSidebar);
+  }, []);
 
   const filteredProjects = useMemo(
     () =>
@@ -234,68 +305,169 @@ export default function WebxApp() {
     showToast("AI chat isn't connected yet. Your message wasn't sent.");
   };
 
+  const hasProjectWorkspace = view === "workspace" || view === "preview";
+
+  const changeFontScale = (direction: "up" | "down" | "reset") => {
+    if (direction === "reset") {
+      setFontScale(100);
+      return;
+    }
+    const index = FONT_SCALE_LEVELS.indexOf(fontScale);
+    if (direction === "up") setFontScale(FONT_SCALE_LEVELS[Math.min(index + 1, FONT_SCALE_LEVELS.length - 1)]);
+    if (direction === "down") setFontScale(FONT_SCALE_LEVELS[Math.max(index - 1, 0)]);
+  };
+
+  const downloadProject = async () => {
+    if (isDownloading) return;
+    setIsDownloading(true);
+    try {
+      const slug = slugifyProjectName(projectName);
+      const generatedAt = new Date().toISOString();
+      const files = [
+        {
+          path: `${slug}/README.md`,
+          content: `# ${projectName}\n\n${activeProjectDescription || "Generated Site Studio project export."}\n\n## Included in this export\n- Project summary\n- Editable source snapshot from the Site Studio workspace\n\n## Notes\n- This export is generated from the current workspace state in this preview session.\n- AI generation, publishing, and backend project storage are not connected in this repository build.\n`,
+        },
+        {
+          path: `${slug}/project.json`,
+          content: JSON.stringify({
+            name: projectName,
+            description: activeProjectDescription,
+            generatedAt,
+            source: "site-studio-preview-export",
+          }, null, 2) + "\n",
+        },
+        {
+          path: `${slug}/package.json`,
+          content: JSON.stringify({
+            name: slug,
+            private: true,
+            version: "0.1.0",
+            scripts: { dev: "next dev", build: "next build", start: "next start", lint: "next lint" },
+            dependencies: { next: "latest", react: "latest", "react-dom": "latest" },
+          }, null, 2) + "\n",
+        },
+        {
+          path: `${slug}/app/page.tsx`,
+          content: code.endsWith("\n") ? code : `${code}\n`,
+        },
+        {
+          path: `${slug}/app/globals.css`,
+          content: `:root { color-scheme: light; }\nbody { margin: 0; font-family: system-ui, sans-serif; }\n`,
+        },
+        {
+          path: `${slug}/tsconfig.json`,
+          content: JSON.stringify({ compilerOptions: { jsx: "preserve", strict: true, module: "esnext", moduleResolution: "bundler" }, include: ["**/*.ts", "**/*.tsx"] }, null, 2) + "\n",
+        },
+        {
+          path: `${slug}/.gitignore`,
+          content: "node_modules\n.next\n.env*\ndist\n.DS_Store\n",
+        },
+      ];
+
+      const blob = createZipBlob(files);
+      downloadBlob(blob, `${slug}.zip`);
+      showToast("Project ZIP downloaded.");
+    } catch {
+      showToast("Couldn't create the ZIP download. Please try again.");
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
   const renderSidebar = () => (
-    <aside className="sidebar">
-      <div className="sidebar-header">
-        <span>Workspace</span>
-        <button
-          className="sidebar-collapse-toggle"
-          type="button"
-          onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-        </button>
-      </div>
-
-      <nav className="sidebar-nav" aria-label="Workspace navigation">
-        {navItems.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            className={`nav-item${id === "new-project" ? " nav-item-create" : ""}${sitePage === "home" && view === id ? " active" : ""}`}
-            aria-label={label}
-            aria-current={sitePage === "home" && view === id ? "page" : undefined}
-            title={label}
-            onClick={() => {
-              setSitePage("home");
-              if (id === "new-project") {
-                setPrompt("");
-                setProjectTitle("");
-              }
-              setView(id);
-            }}
-          >
-            <Icon size={16} aria-hidden="true" />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
-
-      <div className="sidebar-footer">
-        <button
-          className={`nav-item ${sitePage === "home" && view === "settings" ? "active" : ""}`}
-          type="button"
-          aria-label="Settings"
-          aria-current={sitePage === "home" && view === "settings" ? "page" : undefined}
-          title="Settings"
-          onClick={() => { setSitePage("home"); setView("settings"); }}
-        >
-          <Settings size={16} aria-hidden="true" />
-          <span>Settings</span>
-        </button>
-        <div className="team-switcher" aria-label="Workspace">
-          <span className="team-avatar" aria-hidden="true">W</span>
-          <span className="team-name">Personal workspace</span>
+    <>
+      <button
+        type="button"
+        className={`sidebar-mobile-overlay ${mobileSidebarOpen ? "open" : ""}`}
+        aria-label="Close navigation menu"
+        aria-hidden={!mobileSidebarOpen}
+        tabIndex={mobileSidebarOpen ? 0 : -1}
+        onClick={() => setMobileSidebarOpen(false)}
+      />
+      <aside className={`sidebar ${mobileSidebarOpen ? "mobile-open" : ""}`} aria-label="Workspace sidebar">
+        <div className="sidebar-header">
+          <span>Workspace</span>
+          <div className="sidebar-header-actions">
+            <button
+              className="sidebar-collapse-toggle"
+              type="button"
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+            </button>
+            <button
+              className="sidebar-mobile-close"
+              type="button"
+              onClick={() => setMobileSidebarOpen(false)}
+              aria-label="Close menu"
+              title="Close menu"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
-      </div>
-    </aside>
+
+        <nav className="sidebar-nav" aria-label="Workspace navigation">
+          {navItems.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`nav-item${id === "new-project" ? " nav-item-create" : ""}${sitePage === "home" && view === id ? " active" : ""}`}
+              aria-label={label}
+              aria-current={sitePage === "home" && view === id ? "page" : undefined}
+              title={label}
+              onClick={() => {
+                setSitePage("home");
+                if (id === "new-project") {
+                  setPrompt("");
+                  setProjectTitle("");
+                }
+                setView(id);
+                setMobileSidebarOpen(false);
+              }}
+            >
+              <Icon size={16} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <button
+            className={`nav-item ${sitePage === "home" && view === "settings" ? "active" : ""}`}
+            type="button"
+            aria-label="Settings"
+            aria-current={sitePage === "home" && view === "settings" ? "page" : undefined}
+            title="Settings"
+            onClick={() => { setSitePage("home"); setView("settings"); setMobileSidebarOpen(false); }}
+          >
+            <Settings size={16} aria-hidden="true" />
+            <span>Settings</span>
+          </button>
+          <div className="team-switcher" aria-label="Workspace">
+            <span className="team-avatar" aria-hidden="true">W</span>
+            <span className="team-name">Personal workspace</span>
+          </div>
+        </div>
+      </aside>
+    </>
   );
 
   const renderWorkspaceTopbar = () => (
     <header className="workspace-topbar">
       <div className="breadcrumbs">
+        <button
+          type="button"
+          className="mobile-sidebar-trigger"
+          onClick={() => setMobileSidebarOpen(true)}
+          aria-label="Open menu"
+          title="Open menu"
+        >
+          <PanelLeft size={16} />
+        </button>
         <button type="button" onClick={() => setView("projects")}>Projects</button>
         <ChevronRight size={14} aria-hidden="true" />
         <button type="button" onClick={() => setView("workspace")}>{projectName}</button>
@@ -315,24 +487,91 @@ export default function WebxApp() {
         )}
       </div>
       <div className="topbar-actions">
-        {view === "workspace" ? (
-          <>
-            <span className="status-pill"><span className="status-dot" aria-hidden="true" />Draft</span>
-            <button type="button" className="toolbar-button" onClick={() => setView("preview")}>
-              <Eye size={14} /> Preview
-            </button>
-            <button type="button" className="primary-button compact" disabled title="Publishing is not connected in this preview.">
-              <Rocket size={14} /> Publish
-            </button>
-          </>
-        ) : (
-          <>
-            <span className="status-pill"><span className="status-dot live" aria-hidden="true" />Local preview</span>
-            <button type="button" className="primary-button compact" disabled title="Publishing is not connected in this preview.">
-              <Rocket size={14} /> Publish
-            </button>
-          </>
-        )}
+        <span className={`status-pill ${view === "preview" ? "status-pill-live" : ""}`}>
+          <span className={`status-dot ${view === "preview" ? "live" : ""}`} aria-hidden="true" />
+          {view === "preview" ? "Local preview" : "Workspace"}
+        </span>
+
+        <button
+          type="button"
+          className={`toolbar-button ${showFilesPanel ? "is-active" : ""}`}
+          onClick={() => setShowFilesPanel((value) => !value)}
+          aria-pressed={showFilesPanel}
+          aria-label={showFilesPanel ? "Hide files panel" : "Show files panel"}
+          title={showFilesPanel ? "Hide files panel" : "Show files panel"}
+        >
+          <FolderTree size={14} />
+          <span className="toolbar-label">Files</span>
+        </button>
+
+        <button
+          type="button"
+          className={`toolbar-button ${view === "preview" ? "is-active" : ""}`}
+          onClick={() => setView((current) => (current === "preview" ? "workspace" : "preview"))}
+          aria-pressed={view === "preview"}
+          aria-label={view === "preview" ? "Back to code workspace" : "Open preview"}
+          title={view === "preview" ? "Back to code workspace" : "Open preview"}
+        >
+          {view === "preview" ? <Code2 size={14} /> : <Eye size={14} />}
+          <span className="toolbar-label">{view === "preview" ? "Code" : "Preview"}</span>
+        </button>
+
+        <button
+          type="button"
+          className="toolbar-button"
+          onClick={downloadProject}
+          disabled={isDownloading}
+          aria-label="Download project ZIP"
+          title="Download project ZIP"
+        >
+          <Download size={14} />
+          <span className="toolbar-label">{isDownloading ? "Downloading..." : "Download"}</span>
+        </button>
+
+        <div className="accessibility-control" ref={accessibilityRef}>
+          <button
+            type="button"
+            className={`toolbar-button ${showAccessibility ? "is-active" : ""}`}
+            onClick={() => setShowAccessibility((value) => !value)}
+            aria-haspopup="dialog"
+            aria-expanded={showAccessibility}
+            aria-controls="accessibility-panel"
+            aria-label="Accessibility settings"
+            title="Accessibility settings"
+          >
+            <Accessibility size={14} />
+            <span className="toolbar-label">Accessibility</span>
+          </button>
+          {showAccessibility && (
+            <div className="accessibility-panel" id="accessibility-panel" role="dialog" aria-label="Accessibility settings">
+              <div className="accessibility-panel-header">
+                <strong>Font size</strong>
+                <span>{fontScale}%</span>
+              </div>
+              <p className="accessibility-panel-copy">Adjust Site Studio text for comfortable reading.</p>
+              <div className="accessibility-controls">
+                <button type="button" className="toolbar-button" onClick={() => changeFontScale("down")} aria-label="Decrease font size" disabled={fontScale === FONT_SCALE_LEVELS[0]}>
+                  <Minus size={14} /> <span>A-</span>
+                </button>
+                <button type="button" className="toolbar-button" onClick={() => changeFontScale("reset")} aria-label="Reset font size to default">
+                  <RotateCcw size={14} /> <span>Reset</span>
+                </button>
+                <button type="button" className="toolbar-button" onClick={() => changeFontScale("up")} aria-label="Increase font size" disabled={fontScale === FONT_SCALE_LEVELS[FONT_SCALE_LEVELS.length - 1]}>
+                  <Plus size={14} /> <span>A+</span>
+                </button>
+              </div>
+              <div className="accessibility-scale" aria-hidden="true">
+                {FONT_SCALE_LEVELS.map((level) => (
+                  <span key={level} className={level === fontScale ? "active" : ""}>{level}%</span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <button type="button" className="primary-button compact publish-action" disabled title="Publishing is not connected in this preview.">
+          <Rocket size={14} /> <span className="toolbar-label">Publish</span>
+        </button>
       </div>
     </header>
   );
@@ -628,91 +867,114 @@ export default function WebxApp() {
   );
 
   const renderWorkspace = () => (
-    <div className="workbench-layout">
-      {renderFileTree()}
+    <div className={`workbench-layout ${showFilesPanel ? "files-open" : "files-closed"}`}>
+      {showFilesPanel && renderFileTree()}
       {renderEditor()}
       {renderChat()}
     </div>
   );
 
   const renderPreview = () => (
-    <div className="preview-layout">
-      <aside className="preview-assistant">
-        <div className="subpanel-heading"><span><Bot size={14} aria-hidden="true" /> Notes</span></div>
-        <div className="preview-chat-message">
-          <span className="message-avatar" aria-hidden="true"><Bot size={14} /></span>
-          <p>This is a sample preview. It isn&apos;t connected to your code or an AI provider.</p>
-        </div>
-        <div className="preview-chat-message">
-          <span className="message-avatar" aria-hidden="true"><Bot size={14} /></span>
-          <p>Use Code to return to the editor. Your project brief stays in the workspace.</p>
-        </div>
-        <div className="task-checklist">
-          <span><Check size={13} aria-hidden="true" /> Sample landing page</span>
-          <span><Check size={13} aria-hidden="true" /> Desktop and mobile views</span>
-          <span className="current-task"><Activity size={13} aria-hidden="true" /> Live runtime not connected</span>
-        </div>
-        <div className="chat-composer preview-composer">
-          <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe a change" aria-label="Message WebX Studio" />
-          <div className="composer-actions">
-            <span className="composer-hint">AI not connected</span>
-            <button type="button" className="composer-send" aria-label="Send message" onClick={sendPrompt}><Send size={14} /></button>
+    <div className={`preview-layout ${showFilesPanel ? "files-open" : "files-closed"} ${previewMaximized ? "preview-maximized" : ""}`}>
+      {showFilesPanel && renderFileTree()}
+      {!previewMaximized && (
+        <aside className="preview-assistant">
+          <div className="subpanel-heading"><span><Bot size={14} aria-hidden="true" /> Notes</span></div>
+          <div className="preview-chat-message">
+            <span className="message-avatar" aria-hidden="true"><Bot size={14} /></span>
+            <p>This is a sample preview. It isn&apos;t connected to your code or an AI provider.</p>
           </div>
-        </div>
-      </aside>
+          <div className="preview-chat-message">
+            <span className="message-avatar" aria-hidden="true"><Bot size={14} /></span>
+            <p>Use Code to return to the editor. Your project brief stays in the workspace.</p>
+          </div>
+          <div className="task-checklist">
+            <span><Check size={13} aria-hidden="true" /> Sample landing page</span>
+            <span><Check size={13} aria-hidden="true" /> Desktop and mobile views</span>
+            <span className="current-task"><Activity size={13} aria-hidden="true" /> Live runtime not connected</span>
+          </div>
+          <div className="chat-composer preview-composer">
+            <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe a change" aria-label="Message WebX Studio" />
+            <div className="composer-actions">
+              <span className="composer-hint">AI not connected</span>
+              <button type="button" className="composer-send" aria-label="Send message" onClick={sendPrompt}><Send size={14} /></button>
+            </div>
+          </div>
+        </aside>
+      )}
       <section className="live-preview">
         <div className="preview-tabs">
-          <button type="button" className="selected"><Eye size={14} /> Preview</button>
-          <button type="button" onClick={() => setView("workspace")}><Code2 size={14} /> Code</button>
+          <button type="button" className="selected"><Eye size={14} /> <span className="toolbar-label">Preview</span></button>
+          <button type="button" onClick={() => setView("workspace")}><Code2 size={14} /> <span className="toolbar-label">Code</span></button>
           <div className="preview-tab-spacer" />
-          <button type="button" className={`device-button ${previewDevice === "desktop" ? "selected" : ""}`} onClick={() => setPreviewDevice("desktop")}><Monitor size={14} /> Desktop</button>
-          <button type="button" className={`device-button ${previewDevice === "mobile" ? "selected" : ""}`} onClick={() => setPreviewDevice("mobile")}><Smartphone size={14} /> Mobile</button>
+          <div className="preview-device-group" role="group" aria-label="Preview device width">
+            <button type="button" className={`device-button ${previewDevice === "desktop" ? "selected" : ""}`} onClick={() => setPreviewDevice("desktop")} aria-pressed={previewDevice === "desktop"} aria-label="Desktop preview">
+              <Monitor size={14} /> <span className="toolbar-label">Desktop</span>
+            </button>
+            <button type="button" className={`device-button ${previewDevice === "mobile" ? "selected" : ""}`} onClick={() => setPreviewDevice("mobile")} aria-pressed={previewDevice === "mobile"} aria-label="Mobile preview">
+              <Smartphone size={14} /> <span className="toolbar-label">Mobile</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            className="device-button"
+            onClick={() => setPreviewMaximized((value) => !value)}
+            aria-pressed={previewMaximized}
+            aria-label={previewMaximized ? "Exit maximized preview" : "Maximize preview"}
+            title={previewMaximized ? "Exit maximized preview" : "Maximize preview"}
+          >
+            {previewMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            <span className="toolbar-label">{previewMaximized ? "Minimize" : "Maximize"}</span>
+          </button>
         </div>
         <div className="browser-toolbar">
           <div className="address-bar"><span>http://localhost:3000</span><ExternalLink size={13} aria-hidden="true" /></div>
+          <span className="preview-size-note">{previewDevice === "mobile" ? "Mobile viewport" : "Desktop viewport"}</span>
         </div>
-        <div className="preview-viewport">
-          <div className={`mock-site ${previewDevice}`}>
-            <div className="mock-site-nav">
-              <div className="mock-site-logo"><span className="mock-logo-mark" aria-hidden="true">C</span> Commonplace</div>
-              <div className="mock-site-links"><span>Product</span><span>Pricing</span><span>Notes</span></div>
-              <div className="mock-site-auth"><span className="mock-link">Sign in</span><span className="mock-cta">Get started</span></div>
-            </div>
-            <div className="mock-hero">
-              <div className="mock-hero-copy">
-                <p className="mock-kicker">For small product teams</p>
-                <h1>A calmer place to run the work.</h1>
-                <p className="mock-lead">Keep plans, decisions, and the people behind them in one place. Less catching up, more making.</p>
-                <div className="mock-hero-actions"><span className="mock-primary">Try it free <ArrowRight size={13} aria-hidden="true" /></span><span className="mock-secondary"><Play size={12} aria-hidden="true" /> See how it works</span></div>
+        <div className="preview-viewport" data-device={previewDevice}>
+          <div className={`preview-frame ${previewDevice}`}>
+            <div className={`mock-site ${previewDevice}`}>
+              <div className="mock-site-nav">
+                <div className="mock-site-logo"><span className="mock-logo-mark" aria-hidden="true">C</span> Commonplace</div>
+                <div className="mock-site-links"><span>Product</span><span>Pricing</span><span>Notes</span></div>
+                <div className="mock-site-auth"><span className="mock-link">Sign in</span><span className="mock-cta">Get started</span></div>
               </div>
-              <div className="mock-dashboard">
-                <div className="mock-dashboard-sidebar">
-                  <span className="mock-side-item active">Projects</span>
-                  <span className="mock-side-item">Team</span>
-                  <span className="mock-side-item">Notes</span>
-                  <span className="mock-side-item">Archive</span>
+              <div className="mock-hero">
+                <div className="mock-hero-copy">
+                  <p className="mock-kicker">For small product teams</p>
+                  <h1>A calmer place to run the work.</h1>
+                  <p className="mock-lead">Keep plans, decisions, and the people behind them in one place. Less catching up, more making.</p>
+                  <div className="mock-hero-actions"><span className="mock-primary">Try it free <ArrowRight size={13} aria-hidden="true" /></span><span className="mock-secondary"><Play size={12} aria-hidden="true" /> See how it works</span></div>
                 </div>
-                <div className="mock-dashboard-content">
-                  <div className="mock-content-head">
-                    <strong>Studio refresh</strong>
-                    <span>Week 18</span>
+                <div className="mock-dashboard">
+                  <div className="mock-dashboard-sidebar">
+                    <span className="mock-side-item active">Projects</span>
+                    <span className="mock-side-item">Team</span>
+                    <span className="mock-side-item">Notes</span>
+                    <span className="mock-side-item">Archive</span>
                   </div>
-                  <div className="mock-list">
-                    <div className="mock-list-row"><span className="mock-check done" /><span>Write launch page</span><span className="mock-tag">Done</span></div>
-                    <div className="mock-list-row"><span className="mock-check" /><span>Review pricing copy</span><span className="mock-tag muted">Today</span></div>
-                    <div className="mock-list-row"><span className="mock-check" /><span>Collect feedback</span><span className="mock-tag muted">Thu</span></div>
-                  </div>
-                  <div className="mock-chart-card">
-                    <div className="mock-chart-label">Work finished</div>
-                    <div className="mock-chart"><i /><i /><i /><i /><i /><i /><i /></div>
+                  <div className="mock-dashboard-content">
+                    <div className="mock-content-head">
+                      <strong>Studio refresh</strong>
+                      <span>Week 18</span>
+                    </div>
+                    <div className="mock-list">
+                      <div className="mock-list-row"><span className="mock-check done" /><span>Write launch page</span><span className="mock-tag">Done</span></div>
+                      <div className="mock-list-row"><span className="mock-check" /><span>Review pricing copy</span><span className="mock-tag muted">Today</span></div>
+                      <div className="mock-list-row"><span className="mock-check" /><span>Collect feedback</span><span className="mock-tag muted">Thu</span></div>
+                    </div>
+                    <div className="mock-chart-card">
+                      <div className="mock-chart-label">Work finished</div>
+                      <div className="mock-chart"><i /><i /><i /><i /><i /><i /><i /></div>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-            <div className="mock-features">
-              <div><strong>Keep the thread</strong><span>Decisions stay next to the work they belong to.</span></div>
-              <div><strong>Make room to focus</strong><span>Fewer check-ins, clearer next steps.</span></div>
-              <div><strong>See what&apos;s moving</strong><span>A plain view of progress, without the noise.</span></div>
+              <div className="mock-features">
+                <div><strong>Keep the thread</strong><span>Decisions stay next to the work they belong to.</span></div>
+                <div><strong>Make room to focus</strong><span>Fewer check-ins, clearer next steps.</span></div>
+                <div><strong>See what&apos;s moving</strong><span>A plain view of progress, without the noise.</span></div>
+              </div>
             </div>
           </div>
         </div>
@@ -730,7 +992,7 @@ export default function WebxApp() {
       onNavigate={(page) => { setSitePage(page); setView("welcome"); }}
       onAuth={() => showToast("Authentication isn't connected in this preview.")}
     />
-    <div className={`studio-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+    <div className={`studio-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${hasProjectWorkspace ? "workspace-active" : ""}`}>
       {renderSidebar()}
       <main id="main-content" className="main-content" tabIndex={-1}>
         {sitePage === "home" ? <>
@@ -742,6 +1004,10 @@ export default function WebxApp() {
             <button className="toolbar-button" type="button" onClick={toggleTheme}>
               Switch to {dark ? "light" : "dark"} mode
             </button>
+          </article>
+          <article className="resource-panel">
+            <h2>Accessibility</h2>
+            <p>Use the Accessibility control in the workspace toolbar to increase or decrease font size. Your setting is saved on this device.</p>
           </article>
         </section>}
         {view === "welcome" && renderWelcome()}
@@ -758,14 +1024,14 @@ export default function WebxApp() {
             </div>
           </>}
           {sitePage === "documentation" && <>
-            <p className="resource-intro">Use this workspace to draft a website, explore the editor, and preview a project.</p>
+            <p className="resource-intro">Use this workspace to plan a website, explore the editor, and preview a project.</p>
             <article className="resource-panel">
               <h2>Create a project</h2>
               <p>Choose New project in the sidebar, give your project a name, and describe the website you want to build.</p>
             </article>
             <article className="resource-panel resource-panel-wide">
               <h2>Edit and preview</h2>
-              <p>Open a project to explore its files and edit the sample code. Preview shows an example website, not a live rendering of your edits.</p>
+              <p>Open a project to explore its files and edit the sample code. Use Files to show the project files when you need them, and Preview to check desktop and mobile layouts.</p>
             </article>
             <article className="resource-panel">
               <h2>Preview limitations</h2>
