@@ -3,12 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any, TypeVar
+from typing import TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from app.preview_templates import build_architecture_contract, build_candidate_bundle
 from app.schemas import (
     ArchitectureContract,
     CodeBundle,
@@ -175,112 +174,9 @@ class OllamaStructuredModel:
         ) from last_schema_error
 
 
-class LocalPreviewModel:
-    """Built-in fallback adapter when OLLAMA_BASE_URL is unset for instant UI testing."""
-
-    mode = "preview_adapter"
-    model_name = "preview-adapter (set OLLAMA_BASE_URL for qwen2.5-coder:7b)"
-
-    async def generate(self, role: str, instructions: str, context: str, schema: type[T]) -> T:
-        await asyncio.sleep(0.25)
-        if schema.__name__ == "SupervisorOutput":
-            prompt = context.strip()
-            snippet = prompt[:140] + ("..." if len(prompt) > 140 else "")
-            return schema.model_validate(
-                {
-                    "summary": (
-                        f'Scoped request for the fixed Vue.js 3 + FastAPI + PostgreSQL stack: "{snippet}". '
-                        "Ready for architecture planning with responsive CRUD UI and sandboxed live preview."
-                    ),
-                    "clarifying_questions": [],
-                }
-            )
-        if schema is ArchitectureContract:
-            prompt = context
-            plan_feedback = ""
-            compliance_profile: dict[str, Any] | None = None
-            try:
-                parsed: dict[str, Any] = json.loads(context)
-                if isinstance(parsed.get("prompt"), str):
-                    prompt = parsed["prompt"]
-                if isinstance(parsed.get("plan_feedback"), str):
-                    plan_feedback = parsed["plan_feedback"].strip()
-                if isinstance(parsed.get("compliance_profile"), dict):
-                    compliance_profile = parsed["compliance_profile"]
-            except json.JSONDecodeError:
-                pass
-            contract = build_architecture_contract(prompt, compliance_profile)
-            if plan_feedback:
-                contract["summary"] = f"{contract['summary']} Updated with reviewer notes: {plan_feedback[:180]}"
-                contract["assumptions"].append(f"Reviewer requirement incorporated: {plan_feedback[:240]}")
-            return schema.model_validate(contract)
-        if schema is CodeBundle or schema.__name__ == "BatchFileBundle":
-            prompt = ""
-            contract = None
-            compliance_profile = None
-            batch_paths: list[str] | None = None
-            try:
-                parsed = json.loads(context)
-                contract = parsed.get("contract")
-                if isinstance(parsed.get("compliance_profile"), dict):
-                    compliance_profile = parsed["compliance_profile"]
-                if isinstance(parsed.get("batch"), dict) and isinstance(parsed["batch"].get("paths"), list):
-                    batch_paths = [str(p) for p in parsed["batch"]["paths"]]
-                prompt = parsed.get("prompt") or (
-                    f"{(contract or {}).get('title', '')} {(contract or {}).get('summary', '')}"
-                )
-            except json.JSONDecodeError:
-                prompt = context
-            bundle = build_candidate_bundle(prompt, contract, compliance_profile)
-            if schema.__name__ == "BatchFileBundle" and batch_paths:
-                requested = set(batch_paths)
-                filtered = [f for f in bundle["files"] if f["path"] in requested]
-                if filtered:
-                    return schema.model_validate(
-                        {"summary": f"Generated {len(filtered)} batch file(s).", "files": filtered}
-                    )
-            return schema.model_validate(bundle)
-        if schema is TestAgentOutput:
-            return schema.model_validate(
-                {
-                    "manual_checks": [
-                        {
-                            "action": "Open frontend/preview.html inside Live Preview and create, edit, filter, and delete a record.",
-                            "expected_result": "All CRUD flows, search filtering, and inline validation work without console errors.",
-                        },
-                        {
-                            "action": "Run pytest inside an isolated backend container with PostgreSQL enabled.",
-                            "expected_result": "GET /healthz returns 200 and invalid payloads return HTTP 422 without inserting rows.",
-                        },
-                    ]
-                }
-            )
-        if schema is QualityReview:
-            return schema.model_validate(
-                {
-                    "summary": (
-                        "Template preview mode (OLLAMA_BASE_URL is unset): this candidate was built from "
-                        "built-in starter templates, not reviewed by qwen2.5-coder:7b."
-                    ),
-                    "findings": [
-                        {
-                            "severity": "info",
-                            "path": "backend/app/main.py",
-                            "line": 14,
-                            "finding": "Set OLLAMA_BASE_URL=http://127.0.0.1:11434 in .env for real local AI generation and review.",
-                        }
-                    ],
-                }
-            )
-        raise ModelServiceError(f"Unsupported output schema: {schema.__name__}")
-
-
-def create_model(settings: Settings) -> OllamaStructuredModel | LocalPreviewModel:
-    if settings.use_template_preview:
-        return LocalPreviewModel()
+def create_model(settings: Settings) -> OllamaStructuredModel:
     if not settings.ollama_base_url:
         raise ModelServiceError(
-            "OLLAMA_BASE_URL is not configured. Set OLLAMA_BASE_URL=http://127.0.0.1:11434 "
-            "or set USE_TEMPLATE_PREVIEW=true for template preview mode."
+            "OLLAMA_BASE_URL is not configured. Set OLLAMA_BASE_URL=http://localhost:11434."
         )
     return OllamaStructuredModel(settings)

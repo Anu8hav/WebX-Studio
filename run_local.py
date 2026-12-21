@@ -38,17 +38,17 @@ def main() -> None:
         sys.exit(1)
 
     settings = Settings()
-    if settings.use_template_preview:
-        mode = "Template Preview Mode (NOT live AI — unset USE_TEMPLATE_PREVIEW for Ollama)"
-        ollama_status = "Skipped (explicit template preview mode)"
-    else:
-        mode = f"Ollama LIVE ({settings.ollama_model} @ {settings.ollama_base_url})"
-        ollama_status = _probe_ollama(settings.ollama_base_url, settings.ollama_model)
+    mode = (
+        f"Hybrid (local:{settings.ollama_model} + cloud:{settings.gemini_coding_model})"
+        if settings.gemini_api_key
+        else f"Ollama LIVE ({settings.ollama_model} @ {settings.ollama_base_url})"
+    )
+    ollama_status = _probe_ollama(settings.ollama_base_url, settings.ollama_model)
 
     print("=" * 72)
-    print("  Site Studio Agent Orchestrator (Python / FastAPI / LangGraph)")
+    print("  Site Studio Agent Orchestrator (Headless FastAPI / LangGraph)")
     print("=" * 72)
-    print(f"  Workspace UI : http://{settings.app_host}:{settings.app_port}/")
+    print(f"  API Base URL : http://{settings.app_host}:{settings.app_port}/")
     print(f"  API Docs     : http://{settings.app_host}:{settings.app_port}/docs")
     print(f"  Health Check : http://{settings.app_host}:{settings.app_port}/healthz")
     print(f"  Model Mode   : {mode}")

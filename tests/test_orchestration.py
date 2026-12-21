@@ -13,17 +13,217 @@ from fastapi.testclient import TestClient
 from app import prompts
 from app.compliance import resolve_compliance_profile
 from app.main import create_app
-from app.model import LocalPreviewModel, strip_markdown_fences
+from app.model import strip_markdown_fences
 from app.policy import (
     unsupported_stack_requested,
     validate_candidate_paths,
     validate_dependency_manifest,
 )
-from app.preview_templates import build_architecture_contract, build_candidate_bundle
+from app.schemas import ArchitectureContract, BatchFileBundle, CodeBundle, QualityReview, TestAgentOutput
 from app.settings import Settings
 from app.store import RunStore
 from app.verification import verify_candidate
 from app.zip_export import build_zip_bytes
+
+
+def _build_test_contract(prompt: str, compliance_profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    region = (compliance_profile or {}).get("region", "global")
+    return {
+        "title": "Test Workspace App",
+        "summary": f"Contract for {prompt[:80]}",
+        "audience": "Team users",
+        "pages": ["Items"],
+        "entities": [
+            {
+                "name": "Item",
+                "fields": [
+                    {"name": "name", "type": "string", "required": True, "validation": "non-empty"},
+                ],
+            }
+        ],
+        "api_operations": [
+            {"method": "GET", "path": "/api/v1/items", "description": "List items", "response": "200"},
+            {"method": "POST", "path": "/api/v1/items", "description": "Create item", "response": "201"},
+        ],
+        "acceptance_checks": [f"CRUD works with WCAG 2.1 AA and privacy region={region}"],
+        "assumptions": [],
+        "clarifying_questions": ["Should items support archiving?"],
+        "generation_batches": [
+            {
+                "id": "batch_1_all",
+                "label": "Test fixture bundle",
+                "paths": [
+                    "README.md",
+                    "backend/requirements.txt",
+                    "backend/app/main.py",
+                    "backend/app/schemas.py",
+                    "backend/app/database.py",
+                    "backend/migrations/001_init.sql",
+                    "backend/seed.py",
+                    "backend/tests/test_api.py",
+                    "frontend/package.json",
+                    "frontend/vite.config.ts",
+                    "frontend/index.html",
+                    "frontend/src/main.ts",
+                    "frontend/src/App.vue",
+                    "frontend/preview.html",
+                ],
+                "notes": "Self-contained unit test fixture.",
+            }
+        ],
+    }
+
+
+def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    region = (compliance_profile or {}).get("region", "global")
+    privacy_html = ""
+    if region in {"india", "both"}:
+        privacy_html += (
+            '<div class="dpdp-notice">DPDP Privacy Notice: purpose and data principal rights. '
+            '<a href="#grievance">Grievance Officer</a></div>'
+            '<label for="dpdp-consent"><input id="dpdp-consent" name="dpdp-consent" type="checkbox" />'
+            'I withdraw or give consent</label>'
+        )
+    if region in {"europe", "both"}:
+        privacy_html += (
+            '<div class="gdpr-banner">GDPR Cookie Preferences '
+            '<button type="button">Reject All</button>'
+            '<button type="button">Accept All</button>'
+            '<button type="button">Manage Preferences</button></div>'
+        )
+    preview_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<title>Test App</title>
+<style>
+  :root {{ --bg: #0f172a; --fg: #f8fafc; }}
+  body {{ margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }}
+  :focus-visible {{ outline: 2px solid #38bdf8; outline-offset: 2px; }}
+  .skip-link {{ position: absolute; left: -9999px; }}
+  .skip-link:focus {{ left: 8px; top: 8px; }}
+  .card {{ padding: 16px; border: 1px solid #334155; }}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Skip to main content</a>
+<header><h1>Test Workspace App</h1></header>
+<main id="main-content" role="main">
+  <section aria-label="Create record">
+    <form id="item-form">
+      <label for="item-name">Item Name</label>
+      <input id="item-name" name="name" type="text" required aria-required="true" />
+      <label for="item-search">Filter</label>
+      <input id="item-search" type="search" />
+      <button type="submit">Add Item</button>
+      <button type="button" id="edit-btn">Edit</button>
+      <button type="button" id="del-btn">Delete</button>
+    </form>
+  </section>
+  <section id="items-list" aria-live="polite">
+    <div class="card">Sample Record 1</div>
+    <div class="card">Sample Record 2</div>
+  </section>
+  {privacy_html}
+</main>
+<script>
+  const state = {{ items: ["Sample Record 1", "Sample Record 2"] }};
+  const form = document.getElementById("item-form");
+  const input = document.getElementById("item-name");
+  const search = document.getElementById("item-search");
+  const list = document.getElementById("items-list");
+  function render() {{
+    const q = (search.value || "").toLowerCase();
+    list.innerHTML = "";
+    state.items.filter(x => x.toLowerCase().includes(q)).forEach(name => {{
+      const d = document.createElement("div");
+      d.className = "card";
+      d.textContent = name;
+      list.appendChild(d);
+    }});
+  }}
+  form.addEventListener("submit", (e) => {{
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    state.items.push(input.value.trim());
+    input.value = "";
+    render();
+  }});
+  search.addEventListener("input", render);
+  render();
+</script>
+</body>
+</html>
+"""
+    files = [
+        {"path": "README.md", "content": "# Test App\n\nGenerated test fixture.\n"},
+        {"path": "backend/requirements.txt", "content": "fastapi==0.115.0\nuvicorn==0.30.6\npydantic==2.9.2\n"},
+        {
+            "path": "backend/app/main.py",
+            "content": (
+                "from fastapi import FastAPI, HTTPException\n"
+                "from fastapi.middleware.cors import CORSMiddleware\n"
+                "app = FastAPI()\n"
+                'app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])\n'
+                '@app.get("/healthz")\n'
+                'def healthz(): return {"status": "ok"}\n'
+                '@app.get("/api/v1/items")\n'
+                'def list_items(): return []\n'
+                '@app.post("/api/v1/items", status_code=201)\n'
+                'def create_item(payload: dict):\n'
+                '    if not payload.get("name"): raise HTTPException(status_code=422, detail="name required")\n'
+                '    return payload\n'
+            ),
+        },
+        {"path": "backend/app/schemas.py", "content": "from pydantic import BaseModel\nclass ItemCreate(BaseModel):\n    name: str\n"},
+        {"path": "backend/app/database.py", "content": "# Database session fixture\n"},
+        {"path": "backend/migrations/001_init.sql", "content": "CREATE TABLE items (id SERIAL PRIMARY KEY, name TEXT NOT NULL);\n"},
+        {"path": "backend/seed.py", "content": "# Seed data fixture\n"},
+        {"path": "backend/tests/test_api.py", "content": "def test_healthz():\n    assert True\n"},
+        {
+            "path": "frontend/package.json",
+            "content": '{"name":"test-app","private":true,"scripts":{"dev":"vite","build":"vite build"},"dependencies":{"vue":"^3.5.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-vue":"^5.2.0"}}',
+        },
+        {"path": "frontend/vite.config.ts", "content": 'import { defineConfig } from "vite";\nimport vue from "@vitejs/plugin-vue";\nexport default defineConfig({ plugins: [vue()] });\n'},
+        {"path": "frontend/index.html", "content": '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Test</title></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>\n'},
+        {"path": "frontend/src/main.ts", "content": 'import { createApp } from "vue";\nimport App from "./App.vue";\ncreateApp(App).mount("#app");\n'},
+        {"path": "frontend/src/App.vue", "content": '<script setup lang="ts">\nimport { ref } from "vue";\nconst title = ref("Test Workspace App");\n</script>\n<template><main><h1>{{ title }}</h1></main></template>\n'},
+        {"path": "frontend/preview.html", "content": preview_html},
+    ]
+    return {"summary": f"Test bundle for {prompt[:40]}", "files": files}
+
+
+class _FakeModel:
+    """In-test double implementing the structured model protocol without touching app/."""
+
+    mode = "ollama"
+    model_name = "test-double"
+
+    async def generate(self, role: str, instructions: str, context: str, schema: Any) -> Any:
+        import json as _json
+
+        if schema.__name__ == "SupervisorOutput":
+            return schema.model_validate({"summary": "Scoped test request.", "clarifying_questions": []})
+        if schema is ArchitectureContract:
+            parsed = _json.loads(context)
+            contract = _build_test_contract(parsed.get("prompt", ""), parsed.get("compliance_profile"))
+            feedback = str(parsed.get("plan_feedback") or "").strip()
+            if feedback:
+                contract["summary"] = f"{contract['summary']} Updated: {feedback}"
+            return schema.model_validate(contract)
+        if schema is CodeBundle or schema is BatchFileBundle:
+            parsed = _json.loads(context)
+            bundle = _build_test_bundle(parsed.get("prompt", ""), parsed.get("compliance_profile"))
+            return schema.model_validate(bundle)
+        if schema is TestAgentOutput:
+            return schema.model_validate(
+                {"manual_checks": [{"action": "Check CRUD", "expected_result": "Records persist"}]}
+            )
+        if schema is QualityReview:
+            return schema.model_validate({"summary": "No blockers.", "findings": []})
+        raise RuntimeError(f"Unexpected schema in _FakeModel: {schema.__name__}")
 
 
 class PolicyAndPromptTests(unittest.TestCase):
@@ -95,8 +295,8 @@ class PolicyAndPromptTests(unittest.TestCase):
 class VerificationAndZipTests(unittest.TestCase):
     def test_generated_bundle_passes_static_checks_and_exports_zip(self) -> None:
         prompt = "Build a product catalog with name, price, and category filter."
-        plan = build_architecture_contract(prompt)
-        bundle = build_candidate_bundle(prompt, plan)
+        plan = _build_test_contract(prompt)
+        bundle = _build_test_bundle(prompt)
         verification = verify_candidate(bundle["files"], plan["acceptance_checks"])
         self.assertTrue(verification["passed"], verification["checks"])
         self.assertEqual(verification["runtime_build"], "not_run")
@@ -111,8 +311,8 @@ class VerificationAndZipTests(unittest.TestCase):
 
     def test_preview_safety_blocks_external_scripts_and_network_calls(self) -> None:
         prompt = "Build a product catalog with name, price, and category filter."
-        plan = build_architecture_contract(prompt)
-        bundle = build_candidate_bundle(prompt, plan)
+        plan = _build_test_contract(prompt)
+        bundle = _build_test_bundle(prompt)
         tampered = []
         for f in bundle["files"]:
             if f["path"] == "frontend/preview.html":
@@ -129,8 +329,8 @@ class VerificationAndZipTests(unittest.TestCase):
 
     def test_preview_quality_rejects_bare_empty_app_shell(self) -> None:
         prompt = "Build a feedback board where users can create feedback and filter by status."
-        plan = build_architecture_contract(prompt)
-        bundle = build_candidate_bundle(prompt, plan)
+        plan = _build_test_contract(prompt)
+        bundle = _build_test_bundle(prompt)
         good_verification = verify_candidate(bundle["files"], plan["acceptance_checks"])
         good_quality = next(c for c in good_verification["checks"] if c["name"] == "preview_quality")
         self.assertTrue(good_quality["passed"], good_quality["detail"])
@@ -166,7 +366,7 @@ class StoreTests(unittest.TestCase):
 class ApiWorkflowTests(unittest.TestCase):
     def test_end_to_end_run_with_preview_and_gated_zip_export(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            application = create_app(Settings(state_dir=Path(directory)), LocalPreviewModel())
+            application = create_app(Settings(state_dir=Path(directory)), _FakeModel())
             with TestClient(application) as client:
                 self.assertEqual(client.get("/healthz").status_code, 200)
                 self.assertEqual(client.get("/v1/meta").status_code, 200)
@@ -259,8 +459,8 @@ class ComplianceAndAccessibilityTests(unittest.TestCase):
     def test_templates_pass_all_regions(self) -> None:
         for region in ("india", "europe", "both", "global"):
             profile = resolve_compliance_profile("Build a feedback board", region)
-            plan = build_architecture_contract("Build a feedback board", profile)
-            bundle = build_candidate_bundle("Build a feedback board", plan, profile)
+            plan = _build_test_contract("Build a feedback board", profile)
+            bundle = _build_test_bundle("Build a feedback board", profile)
             result = verify_candidate(bundle["files"], plan["acceptance_checks"], profile)
             self.assertTrue(result["passed"], f"{region} failed: {result['checks']}")
             check_names = {c["name"]: c["passed"] for c in result["checks"]}
@@ -269,8 +469,8 @@ class ComplianceAndAccessibilityTests(unittest.TestCase):
 
     def test_static_checks_catch_privacy_and_a11y_violations(self) -> None:
         profile_in = resolve_compliance_profile("Build a feedback board", "india")
-        plan = build_architecture_contract("Build a feedback board", profile_in)
-        bundle = build_candidate_bundle("Build a feedback board", plan, profile_in)
+        plan = _build_test_contract("Build a feedback board", profile_in)
+        bundle = _build_test_bundle("Build a feedback board", profile_in)
         preticked = [
             {
                 "path": f["path"],
@@ -288,7 +488,7 @@ class ComplianceAndAccessibilityTests(unittest.TestCase):
         self.assertFalse(priv_in["passed"])
 
         profile_eu = resolve_compliance_profile("Build a feedback board", "europe")
-        bundle_eu = build_candidate_bundle("Build a feedback board", plan, profile_eu)
+        bundle_eu = _build_test_bundle("Build a feedback board", profile_eu)
         no_reject = [
             {
                 "path": f["path"],
@@ -344,8 +544,8 @@ class HybridRouterAndCheckpointTests(unittest.TestCase):
             )
 
         prompt = "Build a product catalog"
-        plan = build_architecture_contract(prompt)
-        bundle = build_candidate_bundle(prompt, plan)
+        plan = _build_test_contract(prompt)
+        bundle = _build_test_bundle(prompt)
         bad_secret = [
             {
                 "path": f["path"],
@@ -374,9 +574,8 @@ class HybridRouterAndCheckpointTests(unittest.TestCase):
                 gemini_coding_model="gemini-helium",
                 gemini_fallback_model="gemini-3.5-flash-lite",
                 gemini_min_gap_sec=0.0,
-                use_template_preview=False,
             )
-            router = HybridLLMRouter(settings, local_model=LocalPreviewModel())
+            router = HybridLLMRouter(settings, local_model=_FakeModel())
 
             calls: list[str] = []
 
@@ -431,6 +630,133 @@ class HybridRouterAndCheckpointTests(unittest.TestCase):
         self.assertIn("RATE_LIMIT", tags)
         self.assertIn("FALLBACK", tags)
         self.assertIn("RESUMED", tags)
+
+
+class AdapterAndContractTests(unittest.TestCase):
+    def test_source_hash_is_deterministic_and_sensitive_to_edits(self) -> None:
+        from app.adapters.models import compute_source_hash
+
+        files_a = [{"path": "b.py", "content": "x=1"}, {"path": "a.py", "content": "y=2"}]
+        files_b = [{"path": "a.py", "content": "y=2"}, {"path": "b.py", "content": "x=1"}]
+        files_c = [{"path": "a.py", "content": "y=3"}, {"path": "b.py", "content": "x=1"}]
+        self.assertEqual(compute_source_hash(files_a), compute_source_hash(files_b))
+        self.assertNotEqual(compute_source_hash(files_a), compute_source_hash(files_c))
+
+    def test_hunk_patches_apply_unambiguously_and_reject_ambiguous(self) -> None:
+        from app.schemas import HunkPatch, apply_hunk_patches
+
+        base = {"frontend/src/App.vue": "<h1>Old Heading</h1>\n<p>Keep me</p>\n"}
+        updated = apply_hunk_patches(
+            base,
+            [HunkPatch(path="frontend/src/App.vue", search="Old Heading", replace="New Heading")],
+        )
+        self.assertIn("New Heading", updated["frontend/src/App.vue"])
+        self.assertIn("Keep me", updated["frontend/src/App.vue"])
+        with self.assertRaises(ValueError):
+            apply_hunk_patches(
+                base,
+                [HunkPatch(path="frontend/src/App.vue", search="Missing text", replace="X")],
+            )
+        with self.assertRaises(ValueError):
+            apply_hunk_patches(
+                {"a.py": "foo\nfoo\n"},
+                [HunkPatch(path="a.py", search="foo", replace="bar")],
+            )
+
+    def test_remote_persistence_fails_loud_and_daytona_reports_unconfigured(self) -> None:
+        import asyncio
+        from app.adapters.build_provider import BuildProviderError, DaytonaBuildProvider
+        from app.adapters.models import BuildRequest, PersistenceError
+        from app.adapters.persistence import RemoteWorkspaceClient
+
+        async def run_checks() -> None:
+            client = RemoteWorkspaceClient(
+                Settings(
+                    persistence_mode="remote",
+                    workspace_service_url="http://127.0.0.1:9",
+                    http_connect_timeout_seconds=1.0,
+                    http_read_timeout_seconds=1.0,
+                )
+            )
+            with self.assertRaises(PersistenceError):
+                await client.get_project_manifest("proj", "rev-1")
+
+            daytona = DaytonaBuildProvider()
+            with self.assertRaises(BuildProviderError):
+                await daytona.verify_and_build(
+                    BuildRequest(project_id="p", run_id="r", revision_id="v1", source_hash="h")
+                )
+
+        asyncio.run(run_checks())
+
+    def test_redacted_tracer_strips_secrets_and_hashes_project_id(self) -> None:
+        import time
+        from app.adapters.tracing import RedactedTracer, redact_text
+
+        cleaned = redact_text("GEMINI_API_KEY=secret123 user@example.com /home/dev/app.py")
+        self.assertNotIn("secret123", cleaned)
+        self.assertNotIn("user@example.com", cleaned)
+        self.assertNotIn("/home/dev/app.py", cleaned)
+
+        tracer = RedactedTracer(Settings(langsmith_tracing=False))
+        span = tracer.record_span(
+            run_id="r1",
+            project_id="my-private-project-id",
+            node="testing",
+            status="passed",
+            started_monotonic=time.monotonic() - 0.1,
+        )
+        self.assertNotEqual(span["project_id_hash"], "my-private-project-id")
+        self.assertEqual(len(span["project_id_hash"]), 16)
+
+
+class PreviewRuntimeTests(unittest.TestCase):
+    def test_preview_security_guards_and_env_scrubbing(self) -> None:
+        import os
+        from app.preview_runtime import (
+            LocalPreviewManager,
+            PreviewRuntimeError,
+            _redact_db_target,
+            _validate_proxy_path,
+            _validate_run_id,
+        )
+
+        self.assertEqual(_validate_run_id("run_123-abc"), "run_123-abc")
+        for bad_id in ("../escape", "run/1", "a;rm -rf /", ""):
+            with self.assertRaises(PreviewRuntimeError):
+                _validate_run_id(bad_id)
+
+        for bad_path in ("../secret", "%2e%2e/secret", "http://evil.example/x", "a\\b"):
+            with self.assertRaises(PreviewRuntimeError):
+                _validate_proxy_path(bad_path)
+        self.assertEqual(_validate_proxy_path("v1/items"), "v1/items")
+
+        self.assertEqual(_redact_db_target("sqlite:///state/app.db"), "local-sqlite (app.db)")
+        redacted = _redact_db_target("postgresql+psycopg://admin:supersecret@db.internal:5432/appdb")
+        self.assertNotIn("supersecret", redacted)
+        self.assertNotIn("admin", redacted)
+        self.assertIn("db.internal:5432/appdb", redacted)
+
+        with tempfile.TemporaryDirectory() as directory:
+            mgr = LocalPreviewManager(Path(directory), enabled=True)
+            old_key = os.environ.get("GEMINI_API_KEY")
+            os.environ["GEMINI_API_KEY"] = "leak-check-secret"
+            try:
+                child_env = mgr._build_child_env(Path(directory) / "backend", "sqlite:///./app.db")
+            finally:
+                if old_key is None:
+                    os.environ.pop("GEMINI_API_KEY", None)
+                else:
+                    os.environ["GEMINI_API_KEY"] = old_key
+            self.assertNotIn("GEMINI_API_KEY", child_env)
+            self.assertEqual(child_env["DATABASE_URL"], "sqlite:///./app.db")
+
+            html = mgr.render_live_preview_html(
+                "run-1",
+                [{"path": "frontend/preview.html", "content": "<html><body><h1>Hi</h1></body></html>"}],
+            )
+            self.assertIn("__SITE_STUDIO_PREVIEW__", html)
+            self.assertIn("/v1/runs/run-1/preview/api", html)
 
 
 if __name__ == "__main__":

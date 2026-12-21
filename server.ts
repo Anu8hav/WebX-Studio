@@ -22,7 +22,6 @@ import { buildZipArchive } from "./src/zip.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = __dirname.endsWith(`${path.sep}dist`) ? path.dirname(__dirname) : __dirname;
-const PUBLIC_DIR = path.join(ROOT_DIR, "public");
 const DOCS_DIR = path.join(ROOT_DIR, "docs");
 const BENCHMARK_PATH = path.join(ROOT_DIR, "benchmark", "tasks.json");
 
@@ -164,9 +163,16 @@ app.get("/healthz", (_req: Request, res: Response) => {
   });
 });
 
-// Serve static UI cleanly at / and /mock
-app.use("/mock", express.static(PUBLIC_DIR));
-app.use(express.static(PUBLIC_DIR));
+// Headless API root status (no UI served by the orchestrator)
+app.get("/", (_req: Request, res: Response) => {
+  res.json({
+    service: "site-studio-agent-orchestrator",
+    status: "ok",
+    mode: "headless_api",
+    health: "/healthz",
+    meta: "/v1/meta",
+  });
+});
 
 // Protected API routes
 app.get("/v1/meta", verifyApiKey, (_req: Request, res: Response) => {
@@ -510,13 +516,9 @@ app.get("/v1/runs/:runId/export.zip", verifyApiKey, (req: Request, res: Response
   res.send(zipBuffer);
 });
 
-// SPA fallback for top-level non-API paths
-app.get("*", (req: Request, res: Response) => {
-  if (req.path.startsWith("/v1/")) {
-    res.status(404).json({ detail: "Endpoint not found" });
-    return;
-  }
-  res.sendFile(path.join(PUBLIC_DIR, "index.html"));
+// Return JSON 404 for unknown paths (headless API service)
+app.get("*", (_req: Request, res: Response) => {
+  res.status(404).json({ detail: "Endpoint not found" });
 });
 
 app.listen(settings.appPort, settings.appHost, () => {

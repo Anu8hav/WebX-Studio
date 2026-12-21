@@ -12,16 +12,22 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, AsyncIterator, Callable, Coroutine
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, StreamingResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app import prompts
+from app.adapters import (
+    RedactedTracer,
+    compute_source_hash,
+    create_build_provider,
+    create_persistence_adapter,
+)
 from app.checkpoints import BatchCheckpointStore
 from app.compliance import get_policy_pack_catalog, resolve_compliance_profile
 from app.graph import build_graph, resume_graph
 from app.llm_router import create_router
 from app.model import ModelServiceError
+from app.preview_runtime import LocalPreviewManager, PreviewRuntimeError
 from app.policy import (
     ALLOWED_NPM_DEPENDENCIES,
     ALLOWED_PYTHON_DEPENDENCIES,
@@ -44,11 +50,13 @@ from app.zip_export import build_zip_bytes
 logger = logging.getLogger("site_studio_orchestrator")
 _TERMINAL_STATES = {"approved", "rejected", "failed", "cancelled"}
 _ROOT_DIR = Path(__file__).resolve().parent.parent
-_PUBLIC_DIR = _ROOT_DIR / "public"
 _DOCS_DIR = _ROOT_DIR / "docs"
 _BENCHMARK_PATH = _ROOT_DIR / "benchmark" / "tasks.json"
 
 _DOC_REGISTRY = [
+    ("testing-and-preview", "Step-by-Step Testing & Live Preview (No Docker)", "STEP_BY_STEP_TESTING_AND_LIVE_PREVIEW.md"),
+    ("orchestration-status", "AI Orchestration Architecture & Status", "AI_ORCHESTRATION_STATUS_AND_ARCHITECTURE.md"),
+    ("integration-contract", "Service Integration Contract (Team)", "SERVICE_INTEGRATION_CONTRACT.md"),
     ("end-to-end-playbook", "End-to-End Playbook (Start Here)", "END_TO_END_PLAYBOOK.md"),
     ("complete-local-guide", "Complete Local Setup & Files", "COMPLETE_LOCAL_GUIDE.md"),
     ("workflow-walkthrough", "Step-by-Step Workflow", "WORKFLOW_WALKTHROUGH.md"),
@@ -97,12 +105,9 @@ def create_app(
             run = runtime["store"].get_run(run_id)
             if run is None:
                 raise RuntimeError("Run record disappeared before graph execution")
-            elapsed = (
-                datetime.now(timezone.utc) - datetime.fromisoformat(run["created_at"])
-            ).total_seconds()
-            remaining_seconds = config.max_run_duration_seconds - elapsed
-            if remaining_seconds <= 0:
-                raise TimeoutError("Run time budget exhausted")
+            # Active execution timeout per invocation: human wait time at Gate 1/2
+            # MUST NOT consume the agent execution budget.
+            remaining_seconds = float(config.max_run_duration_seconds)
 
             if decision is not None:
                 result = await asyncio.wait_for(
@@ -185,10 +190,23 @@ def create_app(
         config.validate()
         active_store = store or RunStore(config.database_path)
         active_checkpoints = BatchCheckpointStore(config.checkpoints_dir)
+        active_persistence = create_persistence_adapter(config, active_store, active_checkpoints)
+        active_build_provider = create_build_provider(config)
+        active_tracer = RedactedTracer(config)
+        active_preview_manager = LocalPreviewManager(
+            previews_root=config.previews_dir,
+            enabled=config.enable_local_preview_runner,
+            database_url_override=config.preview_database_url,
+            startup_timeout_seconds=config.preview_startup_timeout_seconds,
+        )
         active_model = create_router(config, local_model=model) if model is None or not hasattr(model, "invoke_gemini_with_resilience") else model
         runtime["store"] = active_store
         runtime["model"] = active_model
         runtime["checkpoint_store"] = active_checkpoints
+        runtime["persistence"] = active_persistence
+        runtime["build_provider"] = active_build_provider
+        runtime["tracer"] = active_tracer
+        runtime["preview_manager"] = active_preview_manager
         async with AsyncSqliteSaver.from_conn_string(str(config.checkpoint_path)) as checkpointer:
             runtime["graph"] = build_graph(
                 active_model,
@@ -196,6 +214,8 @@ def create_app(
                 config.max_repairs,
                 checkpointer,
                 checkpoint_store=active_checkpoints,
+                build_provider=active_build_provider,
+                tracer=active_tracer,
             )
             for recoverable in active_store.recoverable_runs():
                 run_id = recoverable["run_id"]
@@ -209,10 +229,11 @@ def create_app(
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            await active_preview_manager.stop_all()
 
     application = FastAPI(
         title="Site Studio Agent Orchestrator",
-        version="0.3.0",
+        version="0.3.1",
         description="Hybrid local-Ollama + Gemini free-tier six-agent orchestration for Vue.js 3 (TS) + FastAPI + PostgreSQL.",
         lifespan=lifespan,
     )
@@ -228,6 +249,10 @@ def create_app(
         return {
             "status": "ok",
             "stack": SUPPORTED_STACK,
+            "service": "agent-orchestrator",
+            "port": config.app_port,
+            "persistence_mode": config.persistence_mode,
+            "build_provider": config.build_provider,
             "model_mode": getattr(active_model, "mode", "custom"),
             "model_name": getattr(active_model, "model_name", config.local_model),
             "local_model": config.local_model,
@@ -236,12 +261,34 @@ def create_app(
             "api_key_required": bool(config.api_key),
         }
 
+    @application.get("/v1/integration/health", dependencies=[Depends(verify_api_key)])
+    async def integration_health() -> dict[str, Any]:
+        persistence_status: dict[str, Any]
+        build_status: dict[str, Any]
+        try:
+            persistence_status = await runtime["persistence"].healthcheck()
+        except Exception as exc:
+            persistence_status = {"mode": config.persistence_mode, "status": "error", "detail": str(exc)}
+        try:
+            build_status = await runtime["build_provider"].healthcheck()
+        except Exception as exc:
+            build_status = {"provider": config.build_provider, "status": "error", "detail": str(exc)}
+        return {
+            "persistence": persistence_status,
+            "build_provider": build_status,
+            "workspace_service_url": config.workspace_service_url,
+            "build_service_url": config.build_service_url,
+            "langsmith_enabled": bool(config.langsmith_tracing and config.langsmith_api_key),
+        }
+
     @application.get("/v1/meta", dependencies=[Depends(verify_api_key)])
     async def get_meta() -> dict[str, Any]:
         active_model = runtime["model"]
         return {
             "stack": SUPPORTED_STACK,
             "stack_label": "Vue.js 3 (Vite + TS) + FastAPI + PostgreSQL",
+            "persistence_mode": config.persistence_mode,
+            "build_provider": config.build_provider,
             "model_mode": getattr(active_model, "mode", "custom"),
             "model_name": getattr(active_model, "model_name", config.local_model),
             "ollama_model": config.local_model,
@@ -254,11 +301,11 @@ def create_app(
             "max_repairs": config.max_repairs,
             "max_runs_per_process": config.max_runs_per_process,
             "agents": [
-                {"id": "supervisor", "name": "Supervisor", "description": "Local Ollama: scopes rich product brief + DPDP/GDPR/WCAG rules.", "prompt": prompts.SUPERVISOR},
+                {"id": "supervisor", "name": "Supervisor", "description": "Local Ollama: scopes rich product brief + DPDP/GDPR + compulsory WCAG 2.1 AA.", "prompt": prompts.SUPERVISOR},
                 {"id": "architecture", "name": "Architecture", "description": "Local Ollama: designs complex contract & 3 logical generation batches.", "prompt": prompts.ARCHITECT},
                 {"id": "code_generation", "name": "Code generation", "description": "Gemini API (Ollama fallback): batched Vue 3 TS, FastAPI & preview.html with checkpoints.", "prompt": prompts.GENERATOR},
-                {"id": "testing", "name": "Testing", "description": "Local Ollama: static safety, Vue/FastAPI contract, WCAG & privacy checks.", "prompt": prompts.TESTER},
-                {"id": "debugging", "name": "Debugging", "description": "Local Ollama first; escalates failing files to Gemini on retry >= 2.", "prompt": prompts.DEBUGGER},
+                {"id": "testing", "name": "Testing", "description": "Local Ollama + BuildProvider: static/build safety, WCAG 2.1 AA & privacy checks.", "prompt": prompts.TESTER},
+                {"id": "debugging", "name": "Debugging", "description": "Local Ollama first; escalates failing files to Gemini on retry 2 (max 2 repairs, tests immutable).", "prompt": prompts.DEBUGGER},
                 {"id": "code_quality", "name": "Code quality", "description": "Local Ollama: reviews blockers, API alignment, privacy & preview safety.", "prompt": prompts.QUALITY},
             ],
             "allowlists": {
@@ -472,6 +519,13 @@ def create_app(
         launch(run_id, lambda: execute_graph(run_id, recover=True))
         return {"run_id": run_id, "status": "resuming", "completed_batches": completed}
 
+    @application.get("/v1/runs/{run_id}/traces", dependencies=[Depends(verify_api_key)])
+    async def get_run_traces(run_id: str) -> dict[str, Any]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        return runtime["tracer"].get_run_traces(run_id)
+
     @application.get("/v1/runs/{run_id}/export.zip", dependencies=[Depends(verify_api_key)])
     async def export_zip(run_id: str) -> Response:
         run = runtime["store"].get_run(run_id)
@@ -482,25 +536,159 @@ def create_app(
                 status_code=409,
                 detail="Run must be explicitly approved before exporting a ZIP archive.",
             )
-        files = (run.get("state") or {}).get("candidate") or []
+        state = run.get("state") or {}
+        files = state.get("candidate") or []
         if not files:
             raise HTTPException(
                 status_code=409,
                 detail="No generated files are available for this run.",
             )
-        plan_title = ((run.get("state") or {}).get("plan") or {}).get("title") or "site-studio-app"
+        approved_hash = str(state.get("approved_source_hash") or "")
+        current_hash = compute_source_hash(files)
+        if approved_hash and approved_hash != current_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Approved source hash mismatch; re-review the edited candidate before exporting.",
+            )
+        plan_title = (state.get("plan") or {}).get("title") or "site-studio-app"
         filename = f"{_slugify(plan_title)}.zip"
         zip_bytes = build_zip_bytes(files)
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-Source-Hash": current_hash,
+            },
         )
 
-    # Mount the Studio UI at /mock and / (mounted last so API routes take priority)
-    if _PUBLIC_DIR.is_dir():
-        application.mount("/mock", StaticFiles(directory=_PUBLIC_DIR, html=True), name="studio-mock")
-        application.mount("/", StaticFiles(directory=_PUBLIC_DIR, html=True), name="studio-ui")
+    @application.post(
+        "/v1/runs/{run_id}/preview/start",
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def start_run_preview(run_id: str) -> dict[str, Any]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        files = (run.get("state") or {}).get("candidate") or []
+        if not files:
+            raise HTTPException(
+                status_code=409,
+                detail="No generated files are available yet. Wait until Codegen completes.",
+            )
+        try:
+            status = await runtime["preview_manager"].start_preview(run_id, files)
+        except PreviewRuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await progress(
+            run_id,
+            "preview",
+            "running",
+            f"Live preview backend started (no Docker) with SQLAlchemy DB ({status['database_mode']}) via httpx proxy.",
+            {"port": status["port"], "database_mode": status["database_mode"]},
+        )
+        return status
+
+    @application.get(
+        "/v1/runs/{run_id}/preview/status",
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def get_run_preview_status(run_id: str) -> dict[str, Any]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        try:
+            return await runtime["preview_manager"].get_status(run_id)
+        except PreviewRuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.post(
+        "/v1/runs/{run_id}/preview/stop",
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def stop_run_preview(run_id: str) -> dict[str, Any]:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        result = await runtime["preview_manager"].stop_preview(run_id)
+        await progress(run_id, "preview", "stopped", "Live preview backend stopped.")
+        return result
+
+    @application.get(
+        "/v1/runs/{run_id}/preview",
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def get_run_live_preview(run_id: str) -> HTMLResponse:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        files = (run.get("state") or {}).get("candidate") or []
+        if not files:
+            raise HTTPException(
+                status_code=409,
+                detail="No generated files are available yet for live preview.",
+            )
+        try:
+            html = runtime["preview_manager"].render_live_preview_html(run_id, files)
+        except PreviewRuntimeError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return HTMLResponse(
+            content=html,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": (
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                    "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:"
+                ),
+            },
+        )
+
+    @application.api_route(
+        "/v1/runs/{run_id}/preview/api/{sub_path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def proxy_run_preview_api(
+        run_id: str,
+        sub_path: str,
+        request: Request,
+    ) -> Response:
+        run = runtime["store"].get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        body = await request.body()
+        try:
+            status_code, content, headers = await runtime["preview_manager"].proxy_api(
+                run_id=run_id,
+                method=request.method,
+                sub_path=sub_path,
+                query_string=str(request.url.query),
+                body=body,
+                content_type=request.headers.get("content-type"),
+            )
+        except PreviewRuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return Response(content=content, status_code=status_code, headers=headers)
+
+    @application.get("/")
+    async def root() -> dict[str, Any]:
+        return {
+            "service": "site-studio-agent-orchestrator",
+            "status": "ok",
+            "mode": "headless_api",
+            "docs": "/docs",
+            "health": "/healthz",
+            "meta": "/v1/meta",
+            "persistence_mode": config.persistence_mode,
+            "build_provider": config.build_provider,
+            "local_preview_runner_enabled": config.enable_local_preview_runner,
+            "preview_database_mode": (
+                "postgresql"
+                if "postgres" in config.preview_database_url.lower()
+                else "sqlite"
+            ),
+        }
 
     return application
 

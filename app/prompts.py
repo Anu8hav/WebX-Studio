@@ -100,7 +100,8 @@ Objective:
   2. `backend/app/schemas.py`:
      - Pydantic v2 ONLY with `ConfigDict(from_attributes=True)` and `Field(...)` validation. NO `class Config:` or `orm_mode`.
   3. `backend/app/main.py`:
-     - FastAPI + SQLAlchemy 2.x reading `os.environ.get("DATABASE_URL", "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/app")`.
+     - FastAPI + SQLAlchemy 2.x reading `os.environ.get("DATABASE_URL", "sqlite:///./app.db")` (passing `connect_args={"check_same_thread": False}` when `DATABASE_URL.startswith("sqlite")`) so it runs immediately without Docker AND switches cleanly to PostgreSQL when `DATABASE_URL=postgresql+psycopg://...` is provided.
+     - Use SQLAlchemy 2.x ORM / parameterized queries ONLY (never raw SQL string interpolation) and call `Base.metadata.create_all(bind=engine)` on startup inside lifespan or module init so tables are created automatically.
      - MUST include `CORSMiddleware` allowing `http://localhost:5173` and `http://127.0.0.1:5173`.
      - MUST include `GET /healthz`, all `/api/v1/...` CRUD + query/filter endpoints matching the contract, AND `/api/v1/privacy/notice`, `/api/v1/privacy/consent`, `/api/v1/privacy/consent/withdraw`, `/api/v1/privacy/export`, `/api/v1/privacy/erase` when DPDP or GDPR is active.
      - Double-check Python syntax (balanced parens, colons, imports, indentation) so `ast.parse` succeeds cleanly.

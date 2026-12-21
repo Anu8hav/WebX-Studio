@@ -109,6 +109,39 @@ class BatchFileBundle(BaseModel):
         return self
 
 
+class HunkPatch(StrictModel):
+    """Targeted search-and-replace hunk for preserving unrelated edits in existing files."""
+
+    path: str = Field(min_length=1, max_length=240)
+    search: str = Field(min_length=1, max_length=50_000)
+    replace: str = Field(max_length=50_000)
+
+
+class HunkPatchBundle(StrictModel):
+    summary: str = Field(min_length=3, max_length=1_000)
+    patches: list[HunkPatch] = Field(min_length=1, max_length=40)
+
+
+def apply_hunk_patches(
+    existing_by_path: dict[str, str],
+    patches: list[HunkPatch],
+) -> dict[str, str]:
+    """Apply unambiguous search-and-replace hunks; raise ValueError on missing/ambiguous targets."""
+    updated: dict[str, str] = {}
+    for patch in patches:
+        path = patch.path.strip().lstrip("./")
+        current = updated.get(path, existing_by_path.get(path))
+        if current is None:
+            raise ValueError(f"Cannot apply hunk patch: file not found ({path})")
+        occurrences = current.count(patch.search)
+        if occurrences == 0:
+            raise ValueError(f"Cannot apply hunk patch: search block not found in {path}")
+        if occurrences > 1:
+            raise ValueError(f"Cannot apply hunk patch: search block matched {occurrences} times in {path}")
+        updated[path] = current.replace(patch.search, patch.replace, 1)
+    return updated
+
+
 class ManualCheck(StrictModel):
     action: str = Field(min_length=3, max_length=300)
     expected_result: str = Field(min_length=3, max_length=300)

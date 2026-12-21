@@ -26,7 +26,6 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from app.model import (
-    LocalPreviewModel,
     ModelServiceError,
     OllamaStructuredModel,
     strip_markdown_fences,
@@ -120,14 +119,8 @@ class HybridLLMRouter:
 
     def __init__(self, settings: Settings, local_model: Any | None = None) -> None:
         self.settings = settings
-        self.local_model: OllamaStructuredModel | LocalPreviewModel | Any = (
-            local_model
-            if local_model is not None
-            else (
-                LocalPreviewModel()
-                if settings.use_template_preview
-                else OllamaStructuredModel(settings)
-            )
+        self.local_model: OllamaStructuredModel | Any = (
+            local_model if local_model is not None else OllamaStructuredModel(settings)
         )
         self.local_model_name = settings.local_model
         self.gemini_api_key = settings.gemini_api_key
@@ -143,25 +136,19 @@ class HybridLLMRouter:
 
     @property
     def mode(self) -> str:
-        if self.settings.use_template_preview or (
-            getattr(self.local_model, "mode", "") == "preview_adapter" and not self.gemini_api_key
-        ):
-            return "preview_adapter"
         if self.gemini_api_key:
             return "hybrid"
         return "ollama"
 
     @property
     def model_name(self) -> str:
-        if self.mode == "preview_adapter":
-            return getattr(self.local_model, "model_name", "preview-adapter")
         if self.gemini_api_key:
             return f"local:{self.local_model_name} + cloud:{self.gemini_coding_model}"
         return self.local_model_name
 
     @property
     def gemini_enabled(self) -> bool:
-        return bool(self.gemini_api_key) and self.mode != "preview_adapter"
+        return bool(self.gemini_api_key)
 
     async def _log_status(
         self,
@@ -428,12 +415,11 @@ class HybridLLMRouter:
     ) -> T:
         """Invoke Gemini coding model with cooldown gate, 429 backoff, model fallback, and Ollama fallback."""
         if not self.gemini_enabled:
-            if not self.settings.use_template_preview:
-                await self._log_status(
-                    "FALLBACK",
-                    f"GEMINI_API_KEY not set; routing {role} to local Ollama ({self.local_model_name}).",
-                    status_hook,
-                )
+            await self._log_status(
+                "FALLBACK",
+                f"GEMINI_API_KEY not set; routing {role} to local Ollama ({self.local_model_name}).",
+                status_hook,
+            )
             return await self.invoke_local(role, instructions, context, schema)
 
         model_chain: list[str] = [self.gemini_coding_model]

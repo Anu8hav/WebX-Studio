@@ -17,11 +17,7 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
 
 
 def _default_ollama_url() -> str:
-    if _parse_bool(os.getenv("USE_TEMPLATE_PREVIEW"), False):
-        return ""
     raw = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
-    if raw.lower() == "preview":
-        return ""
     return raw or "http://localhost:11434"
 
 
@@ -39,15 +35,45 @@ class Settings:
 
     app_env: str = field(default_factory=lambda: os.getenv("APP_ENV", "development"))
     app_host: str = field(default_factory=lambda: os.getenv("APP_HOST", "127.0.0.1"))
-    app_port: int = field(default_factory=lambda: int(os.getenv("APP_PORT", "8000")))
+    # Agent Service targets port 8001 (Workspace Service runs on 8000; proposed Build Service on 8002).
+    app_port: int = field(default_factory=lambda: int(os.getenv("APP_PORT", "8001")))
     api_key: str = field(default_factory=lambda: os.getenv("API_KEY", ""))
 
-    # Local Ollama (qwen2.5-coder:7b) runs Supervisor, Architect, Tester, Debugger, and Quality.
-    # Set USE_TEMPLATE_PREVIEW=true ONLY if you explicitly want built-in static templates.
-    use_template_preview: bool = field(
-        default_factory=lambda: _parse_bool(os.getenv("USE_TEMPLATE_PREVIEW"), False)
-        or os.getenv("OLLAMA_BASE_URL", "").strip().lower() == "preview"
+    # Integration adapter boundaries (local standalone vs authoritative remote Workspace Service)
+    persistence_mode: str = field(
+        default_factory=lambda: os.getenv("PERSISTENCE_MODE", "local").strip().lower() or "local"
     )
+    workspace_service_url: str = field(
+        default_factory=lambda: os.getenv("WORKSPACE_SERVICE_URL", "http://localhost:8000").strip().rstrip("/")
+    )
+    build_provider: str = field(
+        default_factory=lambda: os.getenv("BUILD_PROVIDER", "static").strip().lower() or "static"
+    )
+    build_service_url: str = field(
+        default_factory=lambda: os.getenv("BUILD_SERVICE_URL", "http://localhost:8002").strip().rstrip("/")
+    )
+    internal_service_token: str = field(
+        default_factory=lambda: os.getenv("INTERNAL_SERVICE_TOKEN", "").strip()
+    )
+    http_connect_timeout_seconds: float = field(
+        default_factory=lambda: max(1.0, float(os.getenv("HTTP_CONNECT_TIMEOUT_SECONDS", "5")))
+    )
+    http_read_timeout_seconds: float = field(
+        default_factory=lambda: max(1.0, float(os.getenv("HTTP_READ_TIMEOUT_SECONDS", "30")))
+    )
+
+    # Optional LangSmith tracing (redacted spans; gracefully degrades locally when unset/offline)
+    langsmith_tracing: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("LANGSMITH_TRACING"), False)
+    )
+    langsmith_api_key: str = field(
+        default_factory=lambda: os.getenv("LANGSMITH_API_KEY", "").strip()
+    )
+    langsmith_project: str = field(
+        default_factory=lambda: os.getenv("LANGSMITH_PROJECT", "site-studio-orchestrator").strip()
+    )
+
+    # Local Ollama (qwen2.5-coder:7b) runs Supervisor, Architect, Tester, Debugger, and Quality.
     ollama_base_url: str = field(default_factory=_default_ollama_url)
     ollama_model: str = field(default_factory=_default_local_model)
     ollama_api_key: str = field(default_factory=lambda: os.getenv("OLLAMA_API_KEY", ""))
@@ -80,7 +106,7 @@ class Settings:
         default_factory=lambda: max(0.0, float(os.getenv("GEMINI_MIN_GAP_SEC", "13")))
     )
 
-    # Storage & bounded orchestration limits
+    # Storage & bounded orchestration limits (official spec: max 2 repair attempts per run)
     state_dir: Path = field(
         default_factory=lambda: Path(os.getenv("SITE_STUDIO_STATE_DIR", "./state")).resolve()
     )
@@ -88,13 +114,30 @@ class Settings:
         default_factory=lambda: Path(os.getenv("CHECKPOINTS_DIR", "./checkpoints")).resolve()
     )
     max_repairs: int = field(
-        default_factory=lambda: min(3, max(0, int(os.getenv("MAX_REPAIRS", "2"))))
+        default_factory=lambda: min(2, max(0, int(os.getenv("MAX_REPAIRS", "2"))))
     )
     max_runs_per_process: int = field(
         default_factory=lambda: max(1, int(os.getenv("MAX_RUNS_PER_PROCESS", "4")))
     )
+    # Active execution timeout per invocation (human wait time at Gate 1/2 is excluded).
     max_run_duration_seconds: int = field(
-        default_factory=lambda: max(1, int(os.getenv("MAX_RUN_DURATION_SECONDS", "900")))
+        default_factory=lambda: max(1, int(os.getenv("MAX_RUN_DURATION_SECONDS", "1800")))
+    )
+
+    # Local no-Docker live preview runner (SQLAlchemy SQLite/PostgreSQL + httpx proxy).
+    # Defaults to True in development for trusted local demos; False in production.
+    enable_local_preview_runner: bool = field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("ENABLE_LOCAL_PREVIEW_RUNNER"),
+            os.getenv("APP_ENV", "development").strip().lower() != "production",
+        )
+    )
+    # Optional PostgreSQL URL for live preview. Leave blank to auto-create per-run SQLite DB via SQLAlchemy.
+    preview_database_url: str = field(
+        default_factory=lambda: os.getenv("PREVIEW_DATABASE_URL", "").strip()
+    )
+    preview_startup_timeout_seconds: float = field(
+        default_factory=lambda: max(3.0, float(os.getenv("PREVIEW_STARTUP_TIMEOUT_SECONDS", "15")))
     )
 
     @property
@@ -109,10 +152,22 @@ class Settings:
     def checkpoint_path(self) -> Path:
         return self.state_dir / "checkpoints.sqlite"
 
+    @property
+    def previews_dir(self) -> Path:
+        return self.state_dir / "previews"
+
     def validate(self) -> None:
-        """Fail fast on unsafe production settings or invalid timeouts."""
+        """Fail fast on unsafe production settings or invalid integration configuration."""
         if self.app_env == "production" and not self.api_key:
             raise RuntimeError("API_KEY is required when APP_ENV=production")
+        if self.persistence_mode not in {"local", "remote"}:
+            raise RuntimeError("PERSISTENCE_MODE must be 'local' or 'remote'")
+        if self.persistence_mode == "remote" and not self.workspace_service_url:
+            raise RuntimeError("WORKSPACE_SERVICE_URL is required when PERSISTENCE_MODE=remote")
+        if self.build_provider not in {"static", "http", "daytona"}:
+            raise RuntimeError("BUILD_PROVIDER must be 'static', 'http', or 'daytona'")
+        if self.build_provider == "http" and not self.build_service_url:
+            raise RuntimeError("BUILD_SERVICE_URL is required when BUILD_PROVIDER=http")
         if self.model_timeout_seconds <= 0:
             raise RuntimeError("MODEL_TIMEOUT_SECONDS must be positive")
         if self.ollama_num_ctx < 2048:

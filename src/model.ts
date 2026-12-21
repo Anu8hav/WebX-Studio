@@ -1,12 +1,3 @@
-import type { ComplianceProfile } from "./compliance.js";
-import { buildArchitectureContract, buildCandidateBundle } from "./previewTemplates.js";
-import type {
-  ArchitectureContract,
-  CodeBundle,
-  QualityReview,
-  SupervisorOutput,
-  TestAgentOutput,
-} from "./schemas.js";
 import type { Settings } from "./settings.js";
 
 export type SchemaKind =
@@ -17,7 +8,7 @@ export type SchemaKind =
   | "QualityReview";
 
 export interface StructuredModel {
-  readonly mode: "ollama" | "preview_adapter";
+  readonly mode: "ollama";
   readonly modelName: string;
   generate<T>(
     role: string,
@@ -324,122 +315,11 @@ export class OllamaStructuredModel implements StructuredModel {
   }
 }
 
-/**
- * Deterministic local preview adapter used when OLLAMA_BASE_URL is unset
- * (e.g. cloud sandbox preview). Mirrors the exact six-agent structured output
- * contracts and emits a polished Vue 3 + FastAPI + PostgreSQL + preview.html bundle.
- */
-export class LocalPreviewModel implements StructuredModel {
-  readonly mode = "preview_adapter" as const;
-  readonly modelName = "preview-adapter (set OLLAMA_BASE_URL for qwen2.5-coder:7b)";
-
-  async generate<T>(
-    _role: string,
-    _instructions: string,
-    context: string,
-    schemaKind: SchemaKind,
-    signal?: AbortSignal
-  ): Promise<T> {
-    await sleep(320, signal);
-
-    if (schemaKind === "SupervisorOutput") {
-      const prompt = context.trim();
-      const out: SupervisorOutput = {
-        summary: `Scoped request for the fixed Vue.js 3 + FastAPI + PostgreSQL stack: "${prompt.slice(0, 140)}${prompt.length > 140 ? "..." : ""}". Ready for architecture planning with responsive CRUD UI and sandboxed live preview.`,
-        clarifying_questions: [],
-      };
-      return out as T;
-    }
-
-    if (schemaKind === "ArchitectureContract") {
-      let prompt = context;
-      let planFeedback = "";
-      let complianceProfile: ComplianceProfile | undefined;
-      try {
-        const parsed = JSON.parse(context) as {
-          prompt?: string;
-          plan_feedback?: string;
-          compliance_profile?: ComplianceProfile;
-        };
-        if (parsed.prompt) prompt = parsed.prompt;
-        if (typeof parsed.plan_feedback === "string") planFeedback = parsed.plan_feedback.trim();
-        if (parsed.compliance_profile) complianceProfile = parsed.compliance_profile;
-      } catch {
-        // use raw context
-      }
-      const contract: ArchitectureContract = buildArchitectureContract(prompt, complianceProfile);
-      if (planFeedback) {
-        contract.summary = `${contract.summary} Updated with reviewer notes: ${planFeedback.slice(0, 180)}`;
-        contract.assumptions.push(`Reviewer requirement incorporated: ${planFeedback.slice(0, 240)}`);
-      }
-      return contract as T;
-    }
-
-    if (schemaKind === "CodeBundle") {
-      let prompt = "";
-      let contract: ArchitectureContract | undefined;
-      let complianceProfile: ComplianceProfile | undefined;
-      try {
-        const parsed = JSON.parse(context) as {
-          contract?: ArchitectureContract;
-          prompt?: string;
-          compliance_profile?: ComplianceProfile;
-        };
-        contract = parsed.contract;
-        complianceProfile = parsed.compliance_profile;
-        prompt = parsed.prompt || contract?.title + " " + (contract?.summary ?? "");
-      } catch {
-        prompt = context;
-      }
-      const bundle: CodeBundle = buildCandidateBundle(prompt, contract, complianceProfile);
-      return bundle as T;
-    }
-
-    if (schemaKind === "TestAgentOutput") {
-      const out: TestAgentOutput = {
-        manual_checks: [
-          {
-            action: "Open frontend/preview.html inside the Live Preview pane and create, edit, filter, and delete a record.",
-            expected_result: "All CRUD interactions, search filtering, and inline validation work without console errors.",
-          },
-          {
-            action: "Run pytest inside an isolated backend container with PostgreSQL enabled.",
-            expected_result: "GET /healthz returns 200 and invalid payloads return HTTP 422 without inserting rows.",
-          },
-          {
-            action: "Build frontend with npm run build inside frontend/.",
-            expected_result: "Vite compiles Vue 3 SFC with zero unresolved imports or unapproved dependencies.",
-          },
-        ],
-      };
-      return out as T;
-    }
-
-    const review: QualityReview = {
-      summary:
-        "Template preview mode (OLLAMA_BASE_URL is unset): this candidate was built from built-in starter templates, not reviewed by qwen2.5-coder:7b.",
-      findings: [
-        {
-          severity: "info",
-          path: "backend/app/main.py",
-          line: 14,
-          finding: "Set OLLAMA_BASE_URL=http://127.0.0.1:11434 in .env for real local AI generation and review.",
-        },
-        {
-          severity: "info",
-          path: "frontend/preview.html",
-          line: 1,
-          finding: "Standalone preview uses in-browser state; connect to the FastAPI container for persistent storage.",
-        },
-      ],
-    };
-    return review as T;
-  }
-}
-
 export function createModel(settings: Settings): StructuredModel {
-  if (settings.ollamaBaseUrl) {
-    return new OllamaStructuredModel(settings);
+  if (!settings.ollamaBaseUrl) {
+    throw new ModelServiceError(
+      "OLLAMA_BASE_URL is not configured. Set OLLAMA_BASE_URL=http://localhost:11434."
+    );
   }
-  return new LocalPreviewModel();
+  return new OllamaStructuredModel(settings);
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from typing import Any, Awaitable, Callable, TypedDict, TypeVar
 
 from langgraph.graph import END, START, StateGraph
@@ -10,6 +11,9 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from app import prompts
+from app.adapters.build_provider import BuildProvider, StaticBuildProvider
+from app.adapters.models import BuildRequest, compute_source_hash
+from app.adapters.tracing import RedactedTracer
 from app.checkpoints import BatchCheckpointStore
 from app.compliance import format_compliance_prompt_block, resolve_compliance_profile
 from app.policy import (
@@ -25,7 +29,6 @@ from app.schemas import (
     SupervisorOutput,
     TestAgentOutput,
 )
-from app.verification import verify_candidate
 
 ProgressCallback = Callable[
     [str, str, str, str, dict[str, str | int | bool] | None], Awaitable[None]
@@ -91,6 +94,9 @@ class AgentState(TypedDict, total=False):
     plan_approved: bool
     plan_revise: bool
     candidate: list[dict[str, str]]
+    source_hash: str
+    approved_source_hash: str
+    build_id: str
     completed_batches: list[str]
     checkpoint_file: str
     verification: dict[str, Any]
@@ -311,8 +317,36 @@ def build_graph(
     max_repairs: int,
     checkpointer: Any,
     checkpoint_store: BatchCheckpointStore | None = None,
+    build_provider: BuildProvider | None = None,
+    tracer: RedactedTracer | None = None,
 ) -> Any:
     """Build the hybrid six-agent LangGraph pipeline with SQLite + per-batch JSON checkpoints."""
+    active_build_provider = build_provider or StaticBuildProvider()
+
+    def _trace(
+        state: AgentState,
+        node: str,
+        status: str,
+        started_monotonic: float,
+        *,
+        build_id: str = "",
+        error_category: str = "",
+    ) -> None:
+        if tracer is None:
+            return
+        meta = getattr(model, "last_call_meta", {}) or {}
+        tracer.record_span(
+            run_id=state["run_id"],
+            project_id=state.get("project_id", ""),
+            revision=state.get("base_revision", ""),
+            node=node,
+            status=status,
+            started_monotonic=started_monotonic,
+            model=str(meta.get("model") or getattr(model, "model_name", "")),
+            build_id=build_id or state.get("build_id", ""),
+            repair_count=int(state.get("repair_count", 0)),
+            error_category=error_category,
+        )
 
     def _active_profile(state: AgentState) -> dict[str, Any]:
         return state.get("compliance_profile") or resolve_compliance_profile(state.get("prompt", ""), "auto")
@@ -536,153 +570,111 @@ def build_graph(
                 files_by_path[path] = content
         completed_batches: list[str] = list(ckpt_data.get("completed_batches") or state.get("completed_batches") or [])
 
-        # Fast path for built-in offline template preview mode.
-        if getattr(model, "mode", "") == "preview_adapter":
+        total = len(batches)
+        for idx, batch in enumerate(batches, start=1):
+            batch_id = batch["id"]
+            if batch_id in completed_batches:
+                await _emit(
+                    progress,
+                    state,
+                    "code_generation",
+                    "generating",
+                    f"[RESUMED] Skipping completed batch {idx}/{total}: {batch['label']}.",
+                    {"batch_id": batch_id, "resumed": True},
+                )
+                continue
+
             await _emit(
                 progress,
                 state,
                 "code_generation",
                 "generating",
-                f"Template preview adapter is assembling project files ({profile['label']}).",
+                f"Codegen batch {idx}/{total}: {batch['label']} ({profile['label']}).",
+                {"batch_id": batch_id, "batch_index": idx, "batch_total": total},
             )
-            bundle = await _invoke_with_progress(
-                model,
-                progress,
-                state,
-                "code_generation",
-                "generating",
-                "Template preview adapter is still building starter files.",
-                "code_generation",
-                prompts.GENERATOR,
-                _json_context(
-                    {
-                        "prompt": state["prompt"],
-                        "contract": plan,
-                        "compliance_profile": profile,
-                        "compliance_rules": compliance_block,
-                        "review_feedback": review_feedback,
-                    }
-                ),
-                CodeBundle,
-                use_coding_llm=False,
-            )
-            validated = _normalize_and_validate_files(bundle.files)
-            for item in validated:
-                files_by_path[item["path"]] = item["content"]
-            completed_batches = [b["id"] for b in batches]
-            if checkpoint_store:
-                checkpoint_store.record_batch(
-                    run_id,
-                    "preview_bundle",
-                    validated,
-                    {"provider": "preview_adapter", "model": getattr(model, "model_name", "preview"), "summary": bundle.summary},
-                )
-        else:
-            total = len(batches)
-            for idx, batch in enumerate(batches, start=1):
-                batch_id = batch["id"]
-                if batch_id in completed_batches:
-                    await _emit(
-                        progress,
-                        state,
-                        "code_generation",
-                        "generating",
-                        f"[RESUMED] Skipping completed batch {idx}/{total}: {batch['label']}.",
-                        {"batch_id": batch_id, "resumed": True},
-                    )
-                    continue
-
-                await _emit(
-                    progress,
-                    state,
-                    "code_generation",
-                    "generating",
-                    f"Codegen batch {idx}/{total}: {batch['label']} ({profile['label']}).",
-                    {"batch_id": batch_id, "batch_index": idx, "batch_total": total},
-                )
-                try:
-                    batch_bundle = await _invoke_with_progress(
-                        model,
-                        progress,
-                        state,
-                        "code_generation",
-                        "generating",
-                        f"Codegen is still building batch {idx}/{total}: {batch['label']}.",
-                        "code_generation",
-                        prompts.GENERATOR,
-                        _json_context(
-                            {
-                                "prompt": state["prompt"],
-                                "contract": plan,
-                                "batch": batch,
-                                "compliance_profile": profile,
-                                "compliance_rules": compliance_block,
-                                "existing_files_summary": _summarize_existing_files(files_by_path),
-                                "review_feedback": review_feedback,
-                                "return_only_changed_files": False,
-                            }
-                        ),
-                        BatchFileBundle,
-                        use_coding_llm=True,
-                    )
-                    validated_batch = _normalize_and_validate_files(batch_bundle.files)
-                    for item in validated_batch:
-                        files_by_path[item["path"]] = item["content"]
-                    if batch_id not in completed_batches:
-                        completed_batches.append(batch_id)
-                    if checkpoint_store:
-                        meta = dict(getattr(model, "last_call_meta", {}) or {})
-                        meta["summary"] = batch_bundle.summary
-                        checkpoint_store.record_batch(run_id, batch_id, validated_batch, meta)
-                except Exception as exc:
-                    if checkpoint_store:
-                        checkpoint_store.mark_status(run_id, "paused", str(exc))
-                    raise
-
-            # Guarantee frontend/preview.html exists so the sandboxed live preview always renders at the end.
-            if "frontend/preview.html" not in files_by_path:
-                await _emit(
-                    progress,
-                    state,
-                    "code_generation",
-                    "generating",
-                    "Generating standalone frontend/preview.html for sandboxed live preview.",
-                )
-                preview_bundle = await _invoke_with_progress(
+            try:
+                batch_bundle = await _invoke_with_progress(
                     model,
                     progress,
                     state,
                     "code_generation",
                     "generating",
-                    "Still generating frontend/preview.html.",
+                    f"Codegen is still building batch {idx}/{total}: {batch['label']}.",
                     "code_generation",
                     prompts.GENERATOR,
                     _json_context(
                         {
                             "prompt": state["prompt"],
                             "contract": plan,
-                            "batch": {
-                                "id": "batch_preview_html",
-                                "label": "Standalone sandboxed frontend/preview.html",
-                                "paths": ["frontend/preview.html"],
-                                "notes": "Build complete self-contained HTML/CSS/JS live preview with zero network calls, WCAG 2.1 AA, and active DPDP/GDPR controls.",
-                            },
+                            "batch": batch,
                             "compliance_profile": profile,
                             "compliance_rules": compliance_block,
                             "existing_files_summary": _summarize_existing_files(files_by_path),
                             "review_feedback": review_feedback,
+                            "return_only_changed_files": False,
                         }
                     ),
                     BatchFileBundle,
                     use_coding_llm=True,
                 )
-                validated_preview = _normalize_and_validate_files(preview_bundle.files)
-                for item in validated_preview:
+                validated_batch = _normalize_and_validate_files(batch_bundle.files)
+                for item in validated_batch:
                     files_by_path[item["path"]] = item["content"]
+                if batch_id not in completed_batches:
+                    completed_batches.append(batch_id)
                 if checkpoint_store:
                     meta = dict(getattr(model, "last_call_meta", {}) or {})
-                    meta["summary"] = preview_bundle.summary
-                    checkpoint_store.record_batch(run_id, "batch_preview_html", validated_preview, meta)
+                    meta["summary"] = batch_bundle.summary
+                    checkpoint_store.record_batch(run_id, batch_id, validated_batch, meta)
+            except Exception as exc:
+                if checkpoint_store:
+                    checkpoint_store.mark_status(run_id, "paused", str(exc))
+                raise
+
+        # Guarantee frontend/preview.html exists so the sandboxed live preview always renders at the end.
+        if "frontend/preview.html" not in files_by_path:
+            await _emit(
+                progress,
+                state,
+                "code_generation",
+                "generating",
+                "Generating standalone frontend/preview.html for sandboxed live preview.",
+            )
+            preview_bundle = await _invoke_with_progress(
+                model,
+                progress,
+                state,
+                "code_generation",
+                "generating",
+                "Still generating frontend/preview.html.",
+                "code_generation",
+                prompts.GENERATOR,
+                _json_context(
+                    {
+                        "prompt": state["prompt"],
+                        "contract": plan,
+                        "batch": {
+                            "id": "batch_preview_html",
+                            "label": "Standalone sandboxed frontend/preview.html",
+                            "paths": ["frontend/preview.html"],
+                            "notes": "Build complete self-contained HTML/CSS/JS live preview with zero network calls, WCAG 2.1 AA, and active DPDP/GDPR controls.",
+                        },
+                        "compliance_profile": profile,
+                        "compliance_rules": compliance_block,
+                        "existing_files_summary": _summarize_existing_files(files_by_path),
+                        "review_feedback": review_feedback,
+                    }
+                ),
+                BatchFileBundle,
+                use_coding_llm=True,
+            )
+            validated_preview = _normalize_and_validate_files(preview_bundle.files)
+            for item in validated_preview:
+                files_by_path[item["path"]] = item["content"]
+            if checkpoint_store:
+                meta = dict(getattr(model, "last_call_meta", {}) or {})
+                meta["summary"] = preview_bundle.summary
+                checkpoint_store.record_batch(run_id, "batch_preview_html", validated_preview, meta)
 
         candidate = sorted(
             [{"path": path, "content": content} for path, content in files_by_path.items()],
@@ -701,19 +693,44 @@ def build_graph(
         }
 
     async def tester(state: AgentState) -> dict[str, Any]:
+        started = time.monotonic()
         profile = _active_profile(state)
+        candidate = state.get("candidate", [])
+        source_hash = compute_source_hash(candidate)
         await _emit(
             progress,
             state,
             "testing",
             "verifying",
-            f"Testing agent (local Ollama) is running static, privacy, and WCAG 2.1 AA checks ({profile['label']}).",
+            f"Testing agent (local Ollama) is running {active_build_provider.mode} verification, WCAG 2.1 AA & privacy checks ({profile['label']}).",
         )
-        verification = verify_candidate(
-            state.get("candidate", []),
-            state["plan"]["acceptance_checks"],
-            profile,
+        build_result = await active_build_provider.verify_and_build(
+            BuildRequest(
+                project_id=state.get("project_id", ""),
+                run_id=state["run_id"],
+                revision_id=state.get("base_revision", "local"),
+                source_hash=source_hash,
+                files=candidate,
+                acceptance_checks=state["plan"]["acceptance_checks"],
+                compliance_profile=profile,
+                test_profile=active_build_provider.mode,
+            )
         )
+        verification = {
+            "profile": build_result.profile,
+            "passed": build_result.passed,
+            "checks": build_result.checks,
+            "acceptance_checks": state["plan"]["acceptance_checks"],
+            "runtime_build": build_result.runtime_build,
+            "database_persistence": build_result.database_persistence,
+            "migration_status": build_result.migration_status,
+            "health_status": build_result.health_status,
+            "preview_url": build_result.preview_url,
+            "build_id": build_result.build_id,
+            "source_hash": source_hash,
+            "warning": build_result.warning,
+        }
+        failed_names = [check["name"] for check in verification["checks"] if not check["passed"]]
         test_plan = await _invoke_with_progress(
             model,
             progress,
@@ -730,50 +747,64 @@ def build_graph(
                     "failed_static_checks": [
                         check for check in verification["checks"] if not check["passed"]
                     ],
-                    "candidate_paths": [file["path"] for file in state.get("candidate", [])],
+                    "candidate_paths": [file["path"] for file in candidate],
                 }
             ),
             TestAgentOutput,
             use_coding_llm=False,
+        )
+        _trace(
+            state,
+            "testing",
+            "passed" if verification["passed"] else "failed",
+            started,
+            build_id=build_result.build_id,
+            error_category="" if verification["passed"] else ",".join(failed_names[:4]),
         )
         await _emit(
             progress,
             state,
             "testing",
             "repairing" if not verification["passed"] else "quality_review",
-            "Static checks completed; generated code was not executed.",
+            "Verification checks passed; generated code was not executed."
+            if verification["passed"]
+            else f"Verification flagged: {', '.join(failed_names[:5])}. Entering bounded repair.",
             {"passed": verification["passed"], "repair_count": state.get("repair_count", 0)},
         )
         return {
             "verification": verification,
+            "source_hash": source_hash,
+            "build_id": build_result.build_id,
             "manual_checks": [check.model_dump(mode="json") for check in test_plan.manual_checks],
             "status": "quality_review" if verification["passed"] else "repairing",
         }
 
     async def debugger(state: AgentState) -> dict[str, Any]:
+        started = time.monotonic()
         next_retry = state.get("repair_count", 0) + 1
         escalate_to_gemini = next_retry >= 2
+        candidate_by_path = {file["path"]: file["content"] for file in state.get("candidate", [])}
+        failed_checks = [
+            check for check in state.get("verification", {}).get("checks", [])
+            if not check["passed"]
+        ]
+        failed_names = ", ".join(str(c.get("name", "")) for c in failed_checks[:4]) or "blocking quality findings"
+        blocking_findings = [
+            finding for finding in state.get("quality_review", {}).get("findings", [])
+            if finding["severity"] == "blocking"
+        ]
         await _emit(
             progress,
             state,
             "debugging",
             "repairing",
             (
-                f"Debugging agent retry #{next_retry} escalating failing file(s) to Gemini coding model."
+                f"Debugging retry #{next_retry} (Gemini escalation) fixing: {failed_names}."
                 if escalate_to_gemini
-                else f"Debugging agent retry #{next_retry} (local Ollama) fixing failing file(s)."
+                else f"Debugging retry #{next_retry} (local Ollama) fixing: {failed_names}."
             ),
             {"repair_count": next_retry, "escalated": escalate_to_gemini},
         )
-        candidate_by_path = {file["path"]: file["content"] for file in state.get("candidate", [])}
-        failed_checks = [
-            check for check in state.get("verification", {}).get("checks", [])
-            if not check["passed"]
-        ]
-        blocking_findings = [
-            finding for finding in state.get("quality_review", {}).get("findings", [])
-            if finding["severity"] == "blocking"
-        ]
         failing_files = _select_failing_files(candidate_by_path, failed_checks, blocking_findings)
         profile = _active_profile(state)
         context = {
@@ -783,6 +814,7 @@ def build_graph(
             "blocking_quality_findings": blocking_findings,
             "candidate_files": failing_files,
             "repair_attempt": next_retry,
+            "immutable_test_files": ["backend/tests/test_api.py"],
         }
         bundle = await _invoke_with_progress(
             model,
@@ -798,13 +830,33 @@ def build_graph(
             use_coding_llm=escalate_to_gemini,
         )
         validated_fixes = _normalize_and_validate_files(bundle.files)
+        # Enforce official spec test-suite immutability: repair cannot alter existing tests
+        # to hide a failure (allowed ONLY if python_syntax explicitly failed on the test file).
+        test_syntax_broken = any(
+            c.get("name") == "python_syntax" and "backend/tests/test_api.py" in str(c.get("detail", ""))
+            for c in failed_checks
+        )
+        if "backend/tests/test_api.py" in candidate_by_path and not test_syntax_broken:
+            filtered_fixes = [f for f in validated_fixes if f["path"] != "backend/tests/test_api.py"]
+            if len(filtered_fixes) != len(validated_fixes):
+                await _emit(
+                    progress,
+                    state,
+                    "debugging",
+                    "repairing",
+                    "Protected original test suite: ignored Debugger modification to backend/tests/test_api.py.",
+                )
+            validated_fixes = filtered_fixes
         candidate = _merge_candidate(state.get("candidate", []), validated_fixes)
-        if checkpoint_store:
+        if checkpoint_store and validated_fixes:
             meta = dict(getattr(model, "last_call_meta", {}) or {})
             meta["summary"] = bundle.summary
             checkpoint_store.record_batch(state["run_id"], f"debug_retry_{next_retry}", validated_fixes, meta)
+        _trace(state, "debugging", "patched", started)
         return {
             "candidate": candidate,
+            "source_hash": compute_source_hash(candidate),
+            "approved_source_hash": "",
             "repair_count": next_retry,
             "quality_review": {},
             "status": "verifying",
@@ -890,6 +942,7 @@ def build_graph(
             }
         approved = bool(decision.get("approved", False))
         next_status = "approved" if approved else "rejected"
+        current_hash = compute_source_hash(state.get("candidate", [])) if state.get("candidate") else ""
         if checkpoint_store:
             checkpoint_store.mark_status(state["run_id"], next_status, None)
         await _emit(
@@ -897,16 +950,21 @@ def build_graph(
             state,
             "human_review",
             next_status,
-            "Candidate approved; isolated build verification remains required before production deployment."
+            "Candidate approved; source hash locked for export integrity."
             if approved
             else "Candidate was rejected by the reviewer.",
+            {"source_hash": current_hash[:12]} if current_hash else None,
         )
         return {
             "review_approved": approved,
             "review_revise": False,
             "feedback": feedback,
             "status": next_status,
-            "export_eligible": False,
+            "source_hash": current_hash,
+            "approved_source_hash": current_hash if approved else "",
+            "export_eligible": bool(
+                approved and state.get("verification", {}).get("runtime_build") == "passed"
+            ),
         }
 
     async def stop_failed(state: AgentState) -> dict[str, Any]:

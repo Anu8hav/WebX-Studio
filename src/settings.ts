@@ -36,7 +36,7 @@ export function loadSettings(): Settings {
     appHost: process.env.APP_HOST ?? "0.0.0.0",
     appPort: Number.isFinite(port) && port > 0 ? port : 3000,
     apiKey: process.env.API_KEY ?? "",
-    ollamaBaseUrl: (process.env.OLLAMA_BASE_URL ?? "").trim().replace(/\/+$/, ""),
+    ollamaBaseUrl: (process.env.OLLAMA_BASE_URL ?? "").trim().replace(/\/+$/, "") || "http://localhost:11434",
     ollamaModel: process.env.OLLAMA_MODEL ?? "qwen2.5-coder:7b",
     ollamaApiKey: process.env.OLLAMA_API_KEY ?? "",
     ollamaThink: parseBool(process.env.OLLAMA_THINK, false),
