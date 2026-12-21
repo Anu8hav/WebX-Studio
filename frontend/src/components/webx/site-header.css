@@ -58,7 +58,7 @@
   border-radius: 6px;
   color: var(--header-muted);
   text-decoration: none;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -87,6 +87,35 @@
   justify-self: end;
 }
 
+.site-header-accessibility {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  width: 36px;
+  padding: 0;
+  border: 1px solid var(--line-strong, var(--header-control-border));
+  border-radius: 8px;
+  color: var(--header-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.site-header-accessibility .toolbar-label {
+  display: none;
+}
+
+.site-header-accessibility svg {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+}
+
+.site-header-accessibility:hover,
+.site-header-accessibility.is-active {
+  color: var(--header-accent);
+  background: var(--header-hover);
+}
+
 .site-header button {
   display: inline-flex;
   align-items: center;
@@ -96,7 +125,7 @@
   border: 1px solid transparent;
   border-radius: 6px;
   color: var(--header-muted);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
   white-space: nowrap;
   transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
@@ -160,7 +189,7 @@
   border-radius: 4px;
   background: var(--header-primary);
   color: var(--header-primary-text);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .site-skip-link:focus {
@@ -194,7 +223,7 @@
   padding-bottom: 20px;
   border-bottom: 2px solid var(--stroke);
   font-family: var(--display);
-  font-size: clamp(32px, 4vw, 52px);
+  font-size: clamp(2rem, 4vw, 3.25rem);
   font-weight: 700;
   letter-spacing: -0.055em;
 }
@@ -224,7 +253,7 @@
 
 .site-resource h2 {
   margin: 0 0 8px;
-  font: 700 24px/1.2 var(--display);
+  font: 700 1.5rem/1.2 var(--display);
 }
 
 .resource-panel p:last-child { margin-bottom: 0; }
@@ -236,7 +265,7 @@
 @media (min-width: 768px) and (max-width: 1023px) {
   .site-header-inner { gap: 8px; padding: 0 24px; }
   .site-navigation a { padding: 0 4px; letter-spacing: 0; }
-  .site-header button { padding: 0 8px; font-size: 12px; }
+  .site-header button { padding: 0 8px; font-size: 0.75rem; }
   .site-header .site-theme-toggle { width: 32px; }
   .site-header-actions,
   .site-desktop-auth { gap: 4px; }
@@ -273,6 +302,26 @@
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* Enlarged interface type uses the same disclosure as a narrow viewport. */
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-header-inner { grid-template-columns: 1fr auto; }
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-menu-toggle { display: inline-flex; width: 44px; padding: 0; }
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-desktop-auth,
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-navigation { display: none; }
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-navigation.is-open {
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  display: block;
+  max-height: calc(100dvh - 68px);
+  overflow: auto;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--header-border);
+  background: var(--header-panel);
+}
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-navigation ul { flex-direction: column; align-items: stretch; gap: 8px; }
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-navigation a { white-space: normal; }
+:root:is([data-font-scale="110"], [data-font-scale="125"], [data-font-scale="150"], [data-font-scale="200"]) .site-mobile-auth { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 
 @media (prefers-reduced-motion: no-preference) {
   body,

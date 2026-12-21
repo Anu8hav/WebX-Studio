@@ -13,10 +13,11 @@ interface SiteHeaderProps<Route extends string> {
   onThemeChange: () => void;
   onNavigate: (page: Route) => void;
   onAuth: (action: "login" | "signin") => void;
+  accessibilityActions?: ReactNode;
   authenticatedActions?: ReactNode;
 }
 
-export default function SiteHeader<Route extends string>({ items, page, homeHref = "#home", logoSrc = "/webx-studio.svg", dark, onThemeChange, onNavigate, onAuth, authenticatedActions }: SiteHeaderProps<Route>) {
+export default function SiteHeader<Route extends string>({ items, page, homeHref = "#home", logoSrc = "/webx-studio.svg", dark, onThemeChange, onNavigate, onAuth, accessibilityActions, authenticatedActions }: SiteHeaderProps<Route>) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -39,7 +40,9 @@ export default function SiteHeader<Route extends string>({ items, page, homeHref
       }
     };
     const desktop = window.matchMedia("(min-width: 768px)");
-    const closeOnResize = () => { if (desktop.matches) setMenuOpen(false); };
+    const closeOnResize = () => {
+      if (desktop.matches && Number(document.documentElement.dataset.fontScale ?? 100) <= 100) setMenuOpen(false);
+    };
     document.addEventListener("pointerdown", closeOutside);
     document.addEventListener("keydown", closeOnEscape);
     desktop.addEventListener("change", closeOnResize);
@@ -53,7 +56,7 @@ export default function SiteHeader<Route extends string>({ items, page, homeHref
 
   const authButtons = () => authenticatedActions ?? <>
     <button className="site-login" type="button" onClick={() => { setMenuOpen(false); onAuth("login"); }}>Login</button>
-    <button className="site-signin" type="button" onClick={() => { setMenuOpen(false); onAuth("signin"); }}>Sign In</button>
+    <button className="site-signin" type="button" onClick={() => { setMenuOpen(false); onAuth("signin"); }}>Sign Up</button>
   </>;
 
   return (
@@ -82,6 +85,7 @@ export default function SiteHeader<Route extends string>({ items, page, homeHref
           <div className="site-mobile-auth">{authButtons()}</div>
         </nav>
         <div className="site-header-actions">
+          {accessibilityActions}
           <button className="site-theme-toggle" type="button" aria-label={`Switch to ${dark ? "light" : "dark"} mode`} onClick={onThemeChange}>
             <span key={dark ? "sun" : "moon"} className="site-theme-icon">{dark ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}</span>
           </button>

@@ -1,0 +1,669 @@
+{
+  "target": "http://127.0.0.1:3200",
+  "checks": [
+    {
+      "name": "desktop-light: theme, skip link, focus and independent content scroll",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: sidebar toggle and mobile focus containment",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: Files hidden by default, keyboard folder and multi-file retention",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: archive interoperability and all edited available files",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: project-scoped edits survive leaving and reopening",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: responsive sample, device width, maximization and editor return",
+      "passed": true
+    },
+    {
+      "name": "desktop-light: font controls to 200%, focus, preview isolation and persisted preference",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: theme, skip link, focus and independent content scroll",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: sidebar toggle and mobile focus containment",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: Files hidden by default, keyboard folder and multi-file retention",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: archive interoperability and all edited available files",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: project-scoped edits survive leaving and reopening",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: responsive sample, device width, maximization and editor return",
+      "passed": true
+    },
+    {
+      "name": "desktop-dark: font controls to 200%, focus, preview isolation and persisted preference",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: theme, skip link, focus and independent content scroll",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: sidebar toggle and mobile focus containment",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: Files hidden by default, keyboard folder and multi-file retention",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: archive interoperability and all edited available files",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: project-scoped edits survive leaving and reopening",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: responsive sample, device width, maximization and editor return",
+      "passed": true
+    },
+    {
+      "name": "tablet-light: font controls to 200%, focus, preview isolation and persisted preference",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: theme, skip link, focus and independent content scroll",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: sidebar toggle and mobile focus containment",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: Files hidden by default, keyboard folder and multi-file retention",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: archive interoperability and all edited available files",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: project-scoped edits survive leaving and reopening",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: responsive sample, device width, maximization and editor return",
+      "passed": true
+    },
+    {
+      "name": "tablet-dark: font controls to 200%, focus, preview isolation and persisted preference",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: theme, skip link, focus and independent content scroll",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: sidebar toggle and mobile focus containment",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: Files hidden by default, keyboard folder and multi-file retention",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: archive interoperability and all edited available files",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: project-scoped edits survive leaving and reopening",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: responsive sample, device width, maximization and editor return",
+      "passed": true
+    },
+    {
+      "name": "mobile-light: font controls to 200%, focus, preview isolation and persisted preference",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: theme, skip link, focus and independent content scroll",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: sidebar toggle and mobile focus containment",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: Files hidden by default, keyboard folder and multi-file retention",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: archive interoperability and all edited available files",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: project-scoped edits survive leaving and reopening",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: responsive sample, device width, maximization and editor return",
+      "passed": true
+    },
+    {
+      "name": "mobile-dark: font controls to 200%, focus, preview isolation and persisted preference",
+      "passed": true
+    },
+    {
+      "name": "all four preserved routes return 200",
+      "passed": true
+    },
+    {
+      "name": "invalid: font preference initialization and blocked-storage controls",
+      "passed": true
+    },
+    {
+      "name": "blocked: font preference initialization and blocked-storage controls",
+      "passed": true
+    },
+    {
+      "name": "saved: font preference initialization and blocked-storage controls",
+      "passed": true
+    },
+    {
+      "name": "saved 200% is applied before hydration",
+      "passed": true
+    },
+    {
+      "name": "zero console warnings, errors, uncaught or hydration errors",
+      "passed": true
+    }
+  ],
+  "errors": [],
+  "layouts": [
+    {
+      "name": "desktop-light",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-workspace",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-110-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-125-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-150-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-200-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-200-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-200-workspace",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-200-files",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-light-200-home",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-workspace",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-110-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-125-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-150-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-200-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-200-preview",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-200-workspace",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-200-files",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "desktop-dark-200-home",
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mainWidth": 1712,
+      "mainScrollWidth": 1712
+    },
+    {
+      "name": "tablet-light",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-workspace",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-110-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-125-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-150-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-200-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-200-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-200-workspace",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-200-files",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-light-200-home",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-workspace",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-110-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-125-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-150-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-200-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-200-preview",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-200-workspace",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-200-files",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "tablet-dark-200-home",
+      "width": 820,
+      "scrollWidth": 820,
+      "mainWidth": 820,
+      "mainScrollWidth": 820
+    },
+    {
+      "name": "mobile-light",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-workspace",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-110-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-125-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-150-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-200-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-200-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-200-workspace",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-200-files",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-light-200-home",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-workspace",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-110-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-125-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-150-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-200-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-200-preview",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-200-workspace",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-200-files",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "mobile-dark-200-home",
+      "width": 390,
+      "scrollWidth": 390,
+      "mainWidth": 390,
+      "mainScrollWidth": 390
+    },
+    {
+      "name": "pre-hydration-200-home",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "mainWidth": 1072,
+      "mainScrollWidth": 1072
+    }
+  ]
+}
