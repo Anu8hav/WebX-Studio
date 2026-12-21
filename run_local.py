@@ -55,11 +55,14 @@ def main() -> None:
     print(f"  Ollama Check : {ollama_status}")
     print("=" * 72)
 
+    reload_enabled = settings.app_env == "development"
     uvicorn.run(
         "app.main:app",
         host=settings.app_host,
         port=settings.app_port,
-        reload=(settings.app_env == "development"),
+        reload=reload_enabled,
+        reload_dirs=["app"] if reload_enabled else None,
+        reload_excludes=["state/*", "checkpoints/*"] if reload_enabled else None,
     )
 
 

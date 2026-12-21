@@ -266,6 +266,16 @@ class LocalPreviewManager:
         port = _pick_free_loopback_port()
 
         log_file = log_path.open("wb")
+        popen_kwargs: dict[str, Any] = {
+            "cwd": str(backend_dir),
+            "env": env,
+            "stdin": subprocess.DEVNULL,
+            "stdout": log_file,
+            "stderr": subprocess.STDOUT,
+            "shell": False,
+        }
+        if sys.platform == "win32" and hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         try:
             process = subprocess.Popen(
                 [
@@ -278,11 +288,7 @@ class LocalPreviewManager:
                     "--port",
                     str(port),
                 ],
-                cwd=str(backend_dir),
-                env=env,
-                stdout=log_file,
-                stderr=subprocess.STDOUT,
-                shell=False,
+                **popen_kwargs,
             )
         except Exception as exc:
             log_file.close()
