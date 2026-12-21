@@ -22,6 +22,8 @@ Copy `.env.example` to `.env` and adjust values. No credentials required.
 - `RUNTIME_DATABASE_DSN` - DSN for `site_studio_runtime`; never exposed to browsers.
 - `AUTH_DATABASE_DSN` - DSN for `site_studio_auth`; only `app.auth_lookup` is called through it.
 - `AUTH_FAILURE_LIMIT`, `AUTH_FAILURE_WINDOW_SECONDS` - per-process Basic-auth failure ceiling.
+- `SESSION_SECRET` - server-only secret used to sign user session JWTs; never exposed to browsers.
+- `SESSION_TTL_SECONDS` - session TTL in seconds (default 3600).
 
 Both DSNs are required for `/projects` and `/ready`; they must use different database roles. `GET /health` stays public and liveness-only. Invalid or unreachable DB configuration returns a safe `503` without credentials in the response.
 
@@ -75,6 +77,26 @@ Health confirms application liveness only (no DB/agent dependency). Readiness ch
 - Responses expose real DB columns: `id`, `workspace_id`, `created_by`, `name`, `description`, `framework`, `status`, `created_at`, `updated_at`.
 - The failure limiter is per service process. Use TLS and a shared limiter before multi-instance production use.
 - The retained frontend client still expects its provisional `ProjectSummary` shape and is not connected; do not set its base URL against this API yet.
+
+## B05 + B06 + I03 endpoints
+
+All endpoints below require a server-verified session (`Authorization: Bearer <session-token>`) obtained through B05, except the I02 read-only routes which keep their internal-key + delegated-JWT auth. No client-supplied identity or admin flag is ever trusted.
+
+- `POST /auth/register` — `{email, password, full_name?}` → user profile. Open registration; password hashed with bcrypt via `app.auth_set_password`.
+- `POST /auth/login` — `{email, password}` → `{access_token, token_type, expires_in, user}`. Failed attempts are rate-limited per client.
+- `GET /auth/me` — server-verified current-user profile from the session token.
+- `POST /auth/logout` — invalidates the session token (blocklisted in PostgreSQL).
+- `POST /workspaces` — `{name, description?}` → workspace; bootstrap makes the caller its owner.
+- `POST /projects` — `{workspace_id, name, description?, framework?}` → project **plus** an initial empty source snapshot (real project + snapshot identifiers).
+- `GET /projects` — list accessible projects (Basic auth, preserved B04 route; RLS-scoped).
+- `GET /projects/{project_id}` — project details.
+- `PATCH /projects/{project_id}` — update name/description/framework.
+- `POST /projects/{project_id}/reopen` — set status to `active`.
+- `POST /projects/{project_id}/candidates` — `CandidateSnapshotPayload` → `{candidate_id}`. Stores an agent candidate snapshot separately from approved revisions.
+- `PATCH /projects/{project_id}/files` — `CommitRevisionRequest` → `CommitRevisionResult`. Promotes a candidate to an immutable approved revision; rejects stale revisions (409), repeated/unauthorized promotion, and source-hash mismatches; commits are atomic.
+
+`GET /health`, `GET /ready`, `GET /projects/{id}/files` and `POST /projects/{id}/files/batch` are unchanged from B01/B04/I02.
+
 
 ## Tests
 ```powershell

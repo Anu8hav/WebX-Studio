@@ -5,6 +5,7 @@ from collections import defaultdict, deque
 from uuid import UUID
 
 import bcrypt
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,6 +33,37 @@ from app.database import (
     runtime_session,
 )
 from app.service_auth import DelegationIdentity, verify_delegation, verify_internal_service_key
+from app.auth_service import (
+    current_user as auth_current_user,
+    login as auth_login,
+    logout as auth_service_logout,
+    me as auth_me,
+    register as auth_register,
+)
+from app.b06_service import (
+    bootstrap_workspace,
+    create_project as b06_create_project,
+    get_project as b06_get_project,
+    reopen_project as b06_reopen_project,
+    update_project as b06_update_project,
+)
+from app.i03_service import commit_revision as i03_commit_revision
+from app.i03_service import create_candidate as i03_create_candidate
+from app.contracts import (
+    CandidateSnapshotPayload,
+    CommitRevisionRequest,
+    CommitRevisionResult,
+    CreateProjectRequest,
+    CreateWorkspaceRequest,
+    LoginRequest,
+    ProjectResponse,
+    RegisterRequest,
+    ReopenProjectResponse,
+    TokenResponse,
+    UpdateProjectRequest,
+    UserProfile,
+    WorkspaceResponse,
+)
 
 settings = get_settings()
 logging.basicConfig(
@@ -51,8 +83,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_methods=["GET"],
-    allow_headers=["Authorization"],
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 basic_auth = HTTPBasic(auto_error=False)
@@ -229,6 +261,41 @@ def _read_failure(exc: Exception) -> HTTPException:
     raise exc
 
 
+def _write_failure(exc: Exception) -> HTTPException:
+    """Map database write failures to safe client responses.
+
+    Authorization denials and conflicts are reported with their proper status;
+    everything else is a generic 500 so no schema or query detail leaks.
+    """
+    if isinstance(exc, psycopg.errors.InsufficientPrivilege):
+        return HTTPException(status_code=403, detail="Forbidden")
+    if isinstance(exc, psycopg.errors.UniqueViolation):
+        return HTTPException(status_code=409, detail="Conflict")
+    return HTTPException(status_code=500, detail="Internal server error")
+
+
+def _bearer_token(request: Request) -> str:
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    return auth[len("Bearer "):]
+
+
+def get_current_user(request: Request) -> str:
+    """Server-verified user identity from a session token.
+
+    Rejects missing, expired, tampered, blocklisted (logged out) and inactive
+    sessions. Never accepts client-supplied identity.
+    """
+    settings = get_settings()
+    try:
+        runtime_dsn, _ = get_database_settings()
+    except DatabaseUnavailable as exc:
+        logger.warning("database configuration rejected: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    return auth_current_user(_bearer_token(request), runtime_dsn, settings)
+
+
 @app.get("/projects/{project_id}/files")
 def get_project_files(
     project_id: str,
@@ -299,3 +366,153 @@ async def get_project_files_batch(
     if len(response.body) > MAX_BATCH_RESPONSE_BYTES:
         raise HTTPException(status_code=413, detail="Response too large")
     return response
+
+
+# ---------------------------------------------------------------------------
+# B05 authentication
+# ---------------------------------------------------------------------------
+
+
+@app.post("/auth/register", response_model=UserProfile)
+def register(body: RegisterRequest, request: Request) -> UserProfile:
+    settings = get_settings()
+    try:
+        runtime_dsn, auth_dsn = get_database_settings()
+    except DatabaseUnavailable as exc:
+        logger.warning("database configuration rejected: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    client_key = request.client.host if request.client else "unknown"
+    try:
+        return auth_register(
+            body.email, body.password, body.full_name,
+            runtime_dsn, auth_dsn, settings, client_key,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("registration failed")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@app.post("/auth/login", response_model=TokenResponse)
+def login(body: LoginRequest, request: Request) -> TokenResponse:
+    settings = get_settings()
+    try:
+        runtime_dsn, auth_dsn = get_database_settings()
+    except DatabaseUnavailable as exc:
+        logger.warning("database configuration rejected: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    client_key = request.client.host if request.client else "unknown"
+    return auth_login(
+        body.email, body.password, runtime_dsn, auth_dsn, settings, client_key
+    )
+
+
+@app.get("/auth/me", response_model=UserProfile)
+def me(user_id: str = Depends(get_current_user)) -> UserProfile:
+    settings = get_settings()
+    try:
+        runtime_dsn, _ = get_database_settings()
+    except DatabaseUnavailable as exc:
+        logger.warning("database configuration rejected: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    return auth_me(user_id, runtime_dsn)
+
+
+@app.post("/auth/logout")
+def logout(request: Request) -> dict[str, bool]:
+    settings = get_settings()
+    try:
+        runtime_dsn, _ = get_database_settings()
+    except DatabaseUnavailable as exc:
+        logger.warning("database configuration rejected: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    auth_service_logout(_bearer_token(request), runtime_dsn, settings)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# B06 workspace and project lifecycle
+# ---------------------------------------------------------------------------
+
+
+@app.post("/workspaces", response_model=WorkspaceResponse)
+def create_workspace(
+    body: CreateWorkspaceRequest, user_id: str = Depends(get_current_user)
+) -> WorkspaceResponse:
+    try:
+        return bootstrap_workspace(user_id, body.name, body.description, _runtime_dsn())
+    except psycopg.Error as exc:
+        raise _write_failure(exc) from None
+
+
+@app.post("/projects", response_model=ProjectResponse)
+def create_project_route(
+    body: CreateProjectRequest, user_id: str = Depends(get_current_user)
+) -> ProjectResponse:
+    try:
+        return b06_create_project(
+            user_id, body.workspace_id, body.name, body.description,
+            body.framework, _runtime_dsn(),
+        )
+    except psycopg.Error as exc:
+        raise _write_failure(exc) from None
+
+
+@app.get("/projects/{project_id}", response_model=ProjectResponse)
+def get_project_route(
+    project_id: str, user_id: str = Depends(get_current_user)
+) -> ProjectResponse:
+    return b06_get_project(user_id, project_id, _runtime_dsn())
+
+
+@app.patch("/projects/{project_id}", response_model=ProjectResponse)
+def update_project_route(
+    project_id: str, body: UpdateProjectRequest, user_id: str = Depends(get_current_user)
+) -> ProjectResponse:
+    try:
+        return b06_update_project(
+            user_id, project_id, body.name, body.description, body.framework, _runtime_dsn()
+        )
+    except psycopg.Error as exc:
+        raise _write_failure(exc) from None
+
+
+@app.post("/projects/{project_id}/reopen", response_model=ReopenProjectResponse)
+def reopen_project_route(
+    project_id: str, user_id: str = Depends(get_current_user)
+) -> ReopenProjectResponse:
+    try:
+        return b06_reopen_project(user_id, project_id, _runtime_dsn())
+    except psycopg.Error as exc:
+        raise _write_failure(exc) from None
+
+
+# ---------------------------------------------------------------------------
+# I03 agent source persistence
+# ---------------------------------------------------------------------------
+
+
+@app.post("/projects/{project_id}/candidates")
+def create_candidate_route(
+    project_id: str, body: CandidateSnapshotPayload, user_id: str = Depends(get_current_user)
+) -> dict:
+    if str(body.project_id) != project_id:
+        raise HTTPException(status_code=409, detail="Source conflict")
+    try:
+        return i03_create_candidate(user_id, project_id, body.model_dump(), _runtime_dsn())
+    except psycopg.Error as exc:
+        raise _write_failure(exc) from None
+
+
+@app.patch("/projects/{project_id}/files", response_model=CommitRevisionResult)
+def commit_revision_route(
+    project_id: str, body: CommitRevisionRequest, user_id: str = Depends(get_current_user)
+) -> CommitRevisionResult:
+    if str(body.project_id) != project_id:
+        raise HTTPException(status_code=409, detail="Source conflict")
+    try:
+        return i03_commit_revision(user_id, project_id, body.model_dump(), _runtime_dsn())
+    except psycopg.Error as exc:
+        raise _write_failure(exc) from None
+

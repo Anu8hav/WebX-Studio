@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     auth_database_dsn: str = ""
     auth_failure_limit: int = Field(default=5, ge=1)
     auth_failure_window_seconds: int = Field(default=60, ge=1)
+    session_secret: str = ""
+    session_ttl_seconds: int = Field(default=3600, ge=60)
     internal_service_key: str = ""
     delegation_public_key: str = ""
     delegation_issuer: str = "site-studio-workspace"

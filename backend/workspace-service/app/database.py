@@ -61,6 +61,21 @@ def auth_session(dsn: str | None = None) -> Iterator[psycopg.Connection]:
 
 
 @contextmanager
+def plain_session(dsn: str | None = None) -> Iterator[psycopg.Connection]:
+    """Short-lived runtime connection with no server-set identity.
+
+    Used for pre-authentication writes (registration) where no app.user_id
+    exists yet. RLS policies that do not reference current_user_id (for example
+    open user self-registration) still apply; every other table stays protected.
+    """
+    if dsn is None:
+        dsn, _ = get_database_settings()
+    with _connect(dsn, "RUNTIME_DATABASE_DSN") as conn:
+        with conn.transaction():
+            yield conn
+
+
+@contextmanager
 def runtime_session(
     user_id: str,
     dsn: str | None = None,
