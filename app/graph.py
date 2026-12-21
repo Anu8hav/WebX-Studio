@@ -190,7 +190,12 @@ def _merge_candidate(
 
 
 def _normalize_and_validate_files(raw_files: list[Any]) -> list[dict[str, str]]:
-    """Normalize leading ./ prefixes and validate POSIX paths + dependency manifests."""
+    """Normalize leading ./ prefixes and validate POSIX paths.
+
+    Note: Dependency manifest JSON/allowlist errors are intentionally NOT fatal here —
+    they are reported by verify_candidate() during Testing so the Debugging agent can
+    repair an empty or malformed package.json/requirements.txt instead of aborting the run.
+    """
     normalized_items: list[dict[str, str]] = []
     seen: set[str] = set()
     for item in raw_files:
@@ -202,7 +207,6 @@ def _normalize_and_validate_files(raw_files: list[Any]) -> list[dict[str, str]]:
             continue
         seen.add(clean_path)
         content = str(item.content)
-        validate_dependency_manifest(clean_path, content)
         normalized_items.append({"path": clean_path, "content": content})
     validate_candidate_paths([entry["path"] for entry in normalized_items])
     return normalized_items

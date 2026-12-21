@@ -758,6 +758,69 @@ class PreviewRuntimeTests(unittest.TestCase):
             self.assertIn("__SITE_STUDIO_PREVIEW__", html)
             self.assertIn("/v1/runs/run-1/preview/api", html)
 
+    def test_empty_manifest_and_empty_gemini_body_do_not_crash_pipeline(self) -> None:
+        import asyncio
+        import json as _json
+        import httpx
+        from unittest.mock import AsyncMock, patch
+        from app.graph import _normalize_and_validate_files
+        from app.llm_router import HybridLLMRouter
+        from app.schemas import BatchFileBundle, FileItem
+
+        # Empty package.json must raise a clear error in policy (for Testing/Debugging)...
+        with self.assertRaisesRegex(ValueError, "empty or invalid JSON"):
+            validate_dependency_manifest("frontend/package.json", "")
+
+        # ...and MUST NOT abort Codegen before Testing/Debugging can repair it.
+        normalized = _normalize_and_validate_files(
+            [FileItem(path="frontend/package.json", content="")]
+        )
+        self.assertEqual(normalized, [{"path": "frontend/package.json", "content": ""}])
+
+        # Empty HTTP 200 body from Gemini must trigger retry/fallback, never raw JSONDecodeError.
+        async def run_empty_body_check() -> BatchFileBundle:
+            settings = Settings(
+                gemini_api_key="test-key",
+                gemini_coding_model="gemini-helium",
+                gemini_fallback_model="gemini-3.5-flash-lite",
+                gemini_min_gap_sec=0.0,
+            )
+            router = HybridLLMRouter(settings, local_model=_FakeModel())
+
+            async def fake_post(model_id: str, instructions: str, user_content: str, timeout_seconds: float) -> httpx.Response:
+                if model_id == "gemini-helium":
+                    return httpx.Response(200, text="")
+                return httpx.Response(
+                    200,
+                    json={
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "text": _json.dumps(
+                                                {
+                                                    "summary": "Recovered",
+                                                    "files": [{"path": "README.md", "content": "# Ok\n"}],
+                                                }
+                                            )
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                )
+
+            with patch.object(router, "_post_gemini", new=AsyncMock(side_effect=fake_post)):
+                with patch("app.llm_router.asyncio.sleep", new=AsyncMock()):
+                    return await router.invoke_gemini_with_resilience(
+                        "code_generation", "sys", "{}", BatchFileBundle
+                    )
+
+        recovered = asyncio.run(run_empty_body_check())
+        self.assertEqual(recovered.files[0].path, "README.md")
+
 
 if __name__ == "__main__":
     unittest.main()

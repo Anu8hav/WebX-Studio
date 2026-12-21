@@ -371,7 +371,24 @@ class HybridLLMRouter:
                         f"Gemini HTTP {response.status_code} on {model_id}: {detail}"
                     )
 
-                raw_text = _extract_gemini_text(response.json())
+                try:
+                    gemini_payload = response.json()
+                except ValueError as exc:
+                    if transient_retries < 2:
+                        transient_retries += 1
+                        delay = _backoff_with_jitter(8.0, transient_retries - 1)
+                        await self._log_status(
+                            "BACKOFF",
+                            f"Gemini returned an empty/non-JSON response on {model_id}; retrying in {delay:.1f}s.",
+                            status_hook,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    raise _GeminiTransientError(
+                        f"Gemini returned empty or non-JSON response on {model_id}"
+                    ) from exc
+
+                raw_text = _extract_gemini_text(gemini_payload)
                 break
 
             cleaned = strip_markdown_fences(raw_text)

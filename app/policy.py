@@ -117,7 +117,12 @@ def validate_dependency_manifest(path: str, content: str) -> None:
     """Enforce strict npm/Python dependency allowlists, safe scripts, and no pip CLI flags."""
     normalized = validate_patch_path(path)
     if normalized == "frontend/package.json":
-        manifest = json.loads(content)
+        try:
+            manifest = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"frontend/package.json is empty or invalid JSON ({exc.msg} at line {exc.lineno})"
+            ) from exc
         if not isinstance(manifest, dict):
             raise ValueError("frontend/package.json must contain a JSON object")
 

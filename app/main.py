@@ -161,6 +161,8 @@ def create_app(
             if isinstance(exc, (ModelServiceError, ValueError)):
                 failure_message = str(exc)
                 run_state["error_detail"] = failure_message
+            run_state["error_type"] = type(exc).__name__
+            run_state["status"] = "failed"
             run_state["error_category"] = (
                 "model_unavailable" if isinstance(exc, ModelServiceError) else "orchestration_error"
             )

@@ -117,7 +117,13 @@ class OllamaStructuredModel:
                             continue
                         response.raise_for_status()
                         break
-                model_response = response.json()
+                try:
+                    model_response = response.json()
+                except ValueError as exc:
+                    raise ModelServiceError(
+                        "Ollama returned an empty or non-JSON HTTP response "
+                        f"(HTTP {response.status_code}, {len(response.text)} bytes)."
+                    ) from exc
                 if model_response.get("done_reason") == "length":
                     raise ModelServiceError(
                         "Ollama stopped generation before completing structured output "
