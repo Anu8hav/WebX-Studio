@@ -1,0 +1,54 @@
+- banner:
+  - link "Skip to main content":
+    - /url: "#main-content"
+  - link "Site-Studio homepage":
+    - /url: "#home"
+  - button "Switch to light mode"
+  - button "Open navigation"
+- complementary "Workspace sidebar":
+  - text: Workspace
+  - button "Collapse sidebar" [expanded]
+  - navigation "Workspace navigation":
+    - button "Projects"
+    - button "New project"
+  - button "Settings"
+  - text: Personal workspace
+- main:
+  - button "Projects"
+  - button "Acme Marketing Site"
+  - text: app
+  - strong: page.tsx
+  - text: Workspace
+  - button "Show files panel": Files
+  - button "Open preview": Preview
+  - button "Download project ZIP": Download
+  - button "Accessibility settings": Accessibility
+  - button "Publish" [disabled]
+  - text: page.tsx
+  - code:
+    - textbox "Editor content"
+  - button "Terminal"
+  - button "Output"
+  - button "Problems 0"
+  - text: Terminal commands are not connected in this preview. Ln 15, Col 13 TypeScript UTF-8
+  - complementary:
+    - text: Assistant Not connected
+    - paragraph: A marketing site for a small team, with pages that are easy to update.
+    - paragraph: AI is not connected in this preview. Your brief is saved for this session, and you can keep editing the code.
+    - region "Build steps":
+      - text: A typical build 1
+      - strong: Plan
+      - text: Map the pages and content 2
+      - strong: Design
+      - text: Set type, spacing, and color 3
+      - strong: Build
+      - text: Write the page and components 4
+      - strong: Review
+      - text: Check details and edge cases
+    - textbox "Message WebX Studio":
+      - /placeholder: Describe a change
+    - text: AI not connected
+    - button "Send message"
+- alert
+- alert
+- alert

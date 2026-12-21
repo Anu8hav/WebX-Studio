@@ -17,7 +17,7 @@ function crc32(bytes: Uint8Array): number {
 }
 
 function dosDateTime(date = new Date()): { time: number; date: number } {
-  const year = Math.max(1980, date.getFullYear());
+  const year = Math.min(2107, Math.max(1980, date.getFullYear()));
   return {
     time:
       (date.getHours() << 11) |
@@ -40,7 +40,7 @@ function writeUint32(value: number): number[] {
   ];
 }
 
-function concat(chunks: Uint8Array[]): Uint8Array {
+function concat(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const out = new Uint8Array(total);
   let offset = 0;
@@ -52,20 +52,32 @@ function concat(chunks: Uint8Array[]): Uint8Array {
 }
 
 export function createZipBlob(files: DownloadFile[]): Blob {
+  if (files.length > 65535) throw new Error("Snapshot exceeds ZIP32 file count.");
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
+  const paths = new Set<string>();
   let offset = 0;
   const { time, date } = dosDateTime();
 
   for (const file of files) {
-    const name = encoder.encode(file.path.replace(/\\/g, "/"));
+    const path = file.path.replace(/\\/g, "/");
+    if (/^(\/|[a-z]:)/i.test(path) || path.split("/").some((part) => !part || part === "." || part === "..") || path.includes("\0")) {
+      throw new Error("Export paths must be relative project files.");
+    }
+    if (path.split("/").some((part) => /^(?:\.env(?:\..*)?|\.git|node_modules|\.next|dist|build|.*\.(?:pem|key|p12|pfx))$/i.test(part))) {
+      throw new Error("Secrets and build artifacts cannot be exported.");
+    }
+    const name = encoder.encode(path);
     const data = encoder.encode(file.content);
+    if (paths.has(path) || name.length > 65535) throw new Error("Invalid or duplicate export filename.");
+    paths.add(path);
+    if (offset + 30 + name.length + data.length > 0xffffffff) throw new Error("Snapshot exceeds ZIP32 size.");
     const crc = crc32(data);
 
     const localHeader = new Uint8Array([
       ...writeUint32(0x04034b50),
       ...writeUint16(20),
-      ...writeUint16(0),
+      ...writeUint16(0x0800),
       ...writeUint16(0),
       ...writeUint16(time),
       ...writeUint16(date),
@@ -82,7 +94,7 @@ export function createZipBlob(files: DownloadFile[]): Blob {
       ...writeUint32(0x02014b50),
       ...writeUint16(20),
       ...writeUint16(20),
-      ...writeUint16(0),
+      ...writeUint16(0x0800),
       ...writeUint16(0),
       ...writeUint16(time),
       ...writeUint16(date),
@@ -127,7 +139,8 @@ export function downloadBlob(blob: Blob, filename: string) {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  // Give the browser time to consume the download before releasing its URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function slugifyProjectName(name: string): string {

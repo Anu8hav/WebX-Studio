@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import dynamic from "next/dynamic";
 import {
   Accessibility,
+  Contrast,
   Activity,
   ArrowRight,
   BarChart3,
@@ -18,12 +19,12 @@ import {
   ExternalLink,
   Eye,
   FileCode2,
-  Files,
   Folder,
   FolderTree,
   GitBranch,
   LayoutDashboard,
   LayoutGrid,
+  LogOut,
   Layers,
   type LucideIcon,
   Maximize2,
@@ -40,6 +41,7 @@ import {
   Settings,
   ShoppingCart,
   Smartphone,
+  StretchHorizontal,
   X,
   Zap,
 } from "lucide-react";
@@ -66,8 +68,9 @@ interface Project {
 }
 
 const FONT_SCALE_LEVELS = [85, 90, 100, 110, 125, 150, 200] as const;
-type FontScale = (typeof FONT_SCALE_LEVELS)[number];
 const FONT_SCALE_KEY = "site-studio-font-scale";
+const HIGH_CONTRAST_KEY = "site-studio-high-contrast";
+const WIDE_SPACING_KEY = "site-studio-wide-spacing";
 
 const projects: Project[] = [
   {
@@ -135,6 +138,38 @@ export default function Page() {
   )
 }`;
 
+// Only files with available content belong to this local snapshot.
+const starterFiles: Record<string, string> = {
+  "app/(marketing)/page.tsx": starterCode,
+  "app/(marketing)/layout.tsx": `import "../globals.css";\n\nexport default function Layout({ children }: { children: React.ReactNode }) {\n  return <html lang="en"><body>{children}</body></html>;\n}\n`,
+  "app/globals.css": "body { margin: 0; font-family: system-ui, sans-serif; }\n",
+  "package.json": JSON.stringify({
+    name: "site-studio-snapshot", private: true, version: "0.1.0",
+    scripts: { dev: "next dev", build: "next build", start: "next start" },
+    dependencies: { next: "16.5.3", react: "19.3.1", "react-dom": "19.3.1" },
+  }, null, 2) + "\n",
+  "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "preserve", strict: true, module: "esnext", moduleResolution: "bundler" }, include: ["**/*.ts", "**/*.tsx"] }, null, 2) + "\n",
+  "next.config.ts": "export default {};\n",
+  "README.md": "# Local workspace snapshot\n\nOnly the files shown in the explorer are available. The sample page references components that are not provided. This is not a complete runnable app. Preview is static and does not execute these files. AI, runtime, publishing and backend storage are not connected.\n",
+  ".gitignore": "node_modules\n.next\n.env*\ndist\n.DS_Store\n",
+};
+
+function subscribeFontScale(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-font-scale"] });
+  return () => observer.disconnect();
+}
+const getFontScale = () => FONT_SCALE_LEVELS.find((level) => String(level) === document.documentElement.dataset.fontScale) ?? 100;
+const getServerFontScale = (): (typeof FONT_SCALE_LEVELS)[number] => 100;
+function subscribeAccessibility(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-high-contrast", "data-wide-spacing"] });
+  return () => observer.disconnect();
+}
+const getHighContrast = () => document.documentElement.dataset.highContrast === "true";
+const getWideSpacing = () => document.documentElement.dataset.wideSpacing === "true";
+const getServerPreference = () => false;
+
 const monoFontFallback = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 
 function getMonoFontFamily() {
@@ -153,7 +188,7 @@ const getDarkTheme = () => document.documentElement.dataset.theme === "dark";
 const getServerTheme = () => false;
 
 export default function WebxApp() {
-  const [view, setView] = useState<View>("welcome");
+  const [view, updateView] = useState<View>("welcome");
   // Initialized to "home" so server and client renders agree during hydration;
   // the mount effect below adopts any deep-linked hash (e.g. #templates).
   const [sitePage, setSitePage] = useState<SitePage>("home");
@@ -169,16 +204,6 @@ export default function WebxApp() {
     } catch { /* Keep the toggle usable when storage is unavailable. */ }
   };
 
-  useEffect(() => {
-    const syncPage = () => {
-      if (window.location.hash === "#main-content") return;
-      setSitePage(siteLinks.find(({ id }) => `#${id}` === window.location.hash)?.id ?? "home");
-      setView("welcome");
-    };
-    syncPage();
-    window.addEventListener("hashchange", syncPage);
-    return () => window.removeEventListener("hashchange", syncPage);
-  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [projectName, setProjectName] = useState("Acme Marketing Site");
@@ -187,17 +212,56 @@ export default function WebxApp() {
   const [activeProjectDescription, setActiveProjectDescription] = useState("");
   const [search, setSearch] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [code, setCode] = useState(starterCode);
-  const [activeFile, setActiveFile] = useState("page.tsx");
+  const [projectFiles, setProjectFiles] = useState<Record<string, Record<string, string>>>({});
+  const projectKey = `project:${projectName}`;
+  const files = projectFiles[projectKey] ?? starterFiles;
+  const [activeFile, setActiveFile] = useState("app/(marketing)/page.tsx");
+  const code = files[activeFile] ?? "";
+  const setCode = (content: string) => setProjectFiles((current) => ({
+    ...current, [projectKey]: { ...(current[projectKey] ?? starterFiles), [activeFile]: content },
+  }));
   const [terminalTab, setTerminalTab] = useState("Terminal");
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
   const [showFilesPanel, setShowFilesPanel] = useState(false);
   const [previewMaximized, setPreviewMaximized] = useState(false);
-  const [fontScale, setFontScale] = useState<FontScale>(100);
+  const fontScale = useSyncExternalStore(subscribeFontScale, getFontScale, getServerFontScale);
+  const highContrast = useSyncExternalStore(subscribeAccessibility, getHighContrast, getServerPreference);
+  const wideSpacing = useSyncExternalStore(subscribeAccessibility, getWideSpacing, getServerPreference);
   const [showAccessibility, setShowAccessibility] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [toast, setToast] = useState("");
   const accessibilityRef = useRef<HTMLDivElement>(null);
+  const accessibilityButton = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const sidebarButton = useRef<HTMLButtonElement>(null);
+  const closeSidebar = () => {
+    setMobileSidebarOpen(false);
+  };
+  const setView = (next: View) => {
+    if (next !== "workspace" && next !== "preview") {
+      setShowFilesPanel(false);
+      setPreviewMaximized(false);
+      setShowAccessibility(false);
+    }
+    setMobileSidebarOpen(false);
+    updateView(next);
+    document.getElementById("main-content")?.focus();
+  };
+
+  useEffect(() => {
+    const syncPage = () => {
+      if (window.location.hash === "#main-content") return;
+      setSitePage(siteLinks.find(({ id }) => `#${id}` === window.location.hash)?.id ?? "home");
+      setShowFilesPanel(false);
+      setPreviewMaximized(false);
+      setShowAccessibility(false);
+      setMobileSidebarOpen(false);
+      updateView("welcome");
+    };
+    syncPage();
+    window.addEventListener("hashchange", syncPage);
+    return () => window.removeEventListener("hashchange", syncPage);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -206,31 +270,18 @@ export default function WebxApp() {
   }, [toast]);
 
   useEffect(() => {
-    try {
-      const saved = Number(localStorage.getItem(FONT_SCALE_KEY));
-      if (FONT_SCALE_LEVELS.includes(saved as FontScale)) {
-        setFontScale(saved as FontScale);
-        document.documentElement.style.setProperty("--app-font-scale", String(saved / 100));
-      }
-    } catch { /* Ignore storage errors; default scale is used. */ }
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.style.setProperty("--app-font-scale", String(fontScale / 100));
-    try {
-      localStorage.setItem(FONT_SCALE_KEY, String(fontScale));
-    } catch { /* Keep scaling usable when storage is unavailable. */ }
-  }, [fontScale]);
-
-  useEffect(() => {
     if (!showAccessibility) return;
+    accessibilityRef.current?.querySelector<HTMLButtonElement>("#accessibility-panel button:not(:disabled)")?.focus();
     const onPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && !accessibilityRef.current?.contains(event.target)) {
         setShowAccessibility(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowAccessibility(false);
+      if (event.key === "Escape") {
+        setShowAccessibility(false);
+        accessibilityButton.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -241,12 +292,29 @@ export default function WebxApp() {
   }, [showAccessibility]);
 
   useEffect(() => {
-    if (view !== "workspace" && view !== "preview") {
-      setShowFilesPanel(false);
-      setPreviewMaximized(false);
-      setShowAccessibility(false);
-    }
-  }, [view]);
+    if (!mobileSidebarOpen) return;
+    const opener = sidebarButton.current;
+    sidebarRef.current?.querySelector<HTMLButtonElement>(".sidebar-mobile-close")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileSidebarOpen(false);
+      }
+      if (event.key !== "Tab") return;
+      const buttons = Array.from(sidebarRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])
+        .filter((button) => button.getClientRects().length > 0);
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      // Restore focus after React removes inert from the workspace.
+      if (opener?.isConnected) opener.focus();
+      else document.getElementById("main-content")?.focus();
+    };
+  }, [mobileSidebarOpen]);
 
   useEffect(() => {
     const closeMobileSidebar = () => {
@@ -308,13 +376,22 @@ export default function WebxApp() {
   const hasProjectWorkspace = view === "workspace" || view === "preview";
 
   const changeFontScale = (direction: "up" | "down" | "reset") => {
-    if (direction === "reset") {
-      setFontScale(100);
-      return;
-    }
     const index = FONT_SCALE_LEVELS.indexOf(fontScale);
-    if (direction === "up") setFontScale(FONT_SCALE_LEVELS[Math.min(index + 1, FONT_SCALE_LEVELS.length - 1)]);
-    if (direction === "down") setFontScale(FONT_SCALE_LEVELS[Math.max(index - 1, 0)]);
+    const next = direction === "reset" ? 100 : FONT_SCALE_LEVELS[
+      Math.max(0, Math.min(index + (direction === "up" ? 1 : -1), FONT_SCALE_LEVELS.length - 1))
+    ];
+    document.documentElement.dataset.fontScale = String(next);
+    document.documentElement.style.setProperty("--app-font-scale", String(next / 100));
+    try { localStorage.setItem(FONT_SCALE_KEY, String(next)); } catch { /* Scaling still works without storage. */ }
+  };
+  const setAccessibilityPreference = (attribute: "highContrast" | "wideSpacing", key: string, enabled: boolean) => {
+    document.documentElement.dataset[attribute] = String(enabled);
+    try { localStorage.setItem(key, String(enabled)); } catch { /* Preference remains usable without storage. */ }
+  };
+  const resetAccessibility = () => {
+    changeFontScale("reset");
+    setAccessibilityPreference("highContrast", HIGH_CONTRAST_KEY, false);
+    setAccessibilityPreference("wideSpacing", WIDE_SPACING_KEY, false);
   };
 
   const downloadProject = async () => {
@@ -323,9 +400,9 @@ export default function WebxApp() {
     try {
       const slug = slugifyProjectName(projectName);
       const generatedAt = new Date().toISOString();
-      const files = [
+      const exportFiles = [
         {
-          path: `${slug}/README.md`,
+          path: `${slug}/EXPORT-NOTES.md`,
           content: `# ${projectName}\n\n${activeProjectDescription || "Generated Site Studio project export."}\n\n## Included in this export\n- Project summary\n- Editable source snapshot from the Site Studio workspace\n\n## Notes\n- This export is generated from the current workspace state in this preview session.\n- AI generation, publishing, and backend project storage are not connected in this repository build.\n`,
         },
         {
@@ -337,35 +414,10 @@ export default function WebxApp() {
             source: "site-studio-preview-export",
           }, null, 2) + "\n",
         },
-        {
-          path: `${slug}/package.json`,
-          content: JSON.stringify({
-            name: slug,
-            private: true,
-            version: "0.1.0",
-            scripts: { dev: "next dev", build: "next build", start: "next start", lint: "next lint" },
-            dependencies: { next: "latest", react: "latest", "react-dom": "latest" },
-          }, null, 2) + "\n",
-        },
-        {
-          path: `${slug}/app/page.tsx`,
-          content: code.endsWith("\n") ? code : `${code}\n`,
-        },
-        {
-          path: `${slug}/app/globals.css`,
-          content: `:root { color-scheme: light; }\nbody { margin: 0; font-family: system-ui, sans-serif; }\n`,
-        },
-        {
-          path: `${slug}/tsconfig.json`,
-          content: JSON.stringify({ compilerOptions: { jsx: "preserve", strict: true, module: "esnext", moduleResolution: "bundler" }, include: ["**/*.ts", "**/*.tsx"] }, null, 2) + "\n",
-        },
-        {
-          path: `${slug}/.gitignore`,
-          content: "node_modules\n.next\n.env*\ndist\n.DS_Store\n",
-        },
+        ...Object.entries(files).map(([path, content]) => ({ path: `${slug}/${path}`, content })),
       ];
 
-      const blob = createZipBlob(files);
+      const blob = createZipBlob(exportFiles);
       downloadBlob(blob, `${slug}.zip`);
       showToast("Project ZIP downloaded.");
     } catch {
@@ -383,9 +435,9 @@ export default function WebxApp() {
         aria-label="Close navigation menu"
         aria-hidden={!mobileSidebarOpen}
         tabIndex={mobileSidebarOpen ? 0 : -1}
-        onClick={() => setMobileSidebarOpen(false)}
+        onClick={closeSidebar}
       />
-      <aside className={`sidebar ${mobileSidebarOpen ? "mobile-open" : ""}`} aria-label="Workspace sidebar">
+      <aside ref={sidebarRef} id="workspace-sidebar" className={`sidebar ${mobileSidebarOpen ? "mobile-open" : ""}`} aria-label="Workspace sidebar" role={mobileSidebarOpen ? "dialog" : undefined} aria-modal={mobileSidebarOpen || undefined}>
         <div className="sidebar-header">
           <span>Workspace</span>
           <div className="sidebar-header-actions">
@@ -394,6 +446,8 @@ export default function WebxApp() {
               type="button"
               onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
               aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="workspace-sidebar"
               title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
             >
               {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
@@ -401,7 +455,7 @@ export default function WebxApp() {
             <button
               className="sidebar-mobile-close"
               type="button"
-              onClick={() => setMobileSidebarOpen(false)}
+              onClick={closeSidebar}
               aria-label="Close menu"
               title="Close menu"
             >
@@ -461,9 +515,12 @@ export default function WebxApp() {
       <div className="breadcrumbs">
         <button
           type="button"
+          ref={sidebarButton}
           className="mobile-sidebar-trigger"
           onClick={() => setMobileSidebarOpen(true)}
           aria-label="Open menu"
+          aria-expanded={mobileSidebarOpen}
+          aria-controls="workspace-sidebar"
           title="Open menu"
         >
           <PanelLeft size={16} />
@@ -476,20 +533,20 @@ export default function WebxApp() {
             <ChevronRight size={14} aria-hidden="true" />
             <span>app</span>
             <ChevronRight size={14} aria-hidden="true" />
-            <strong>{activeFile}</strong>
+            <strong>{activeFile.split("/").pop()}</strong>
           </>
         )}
         {view === "preview" && (
           <>
             <ChevronRight size={14} aria-hidden="true" />
-            <strong>Live preview</strong>
+            <strong>Sample preview</strong>
           </>
         )}
       </div>
       <div className="topbar-actions">
         <span className={`status-pill ${view === "preview" ? "status-pill-live" : ""}`}>
           <span className={`status-dot ${view === "preview" ? "live" : ""}`} aria-hidden="true" />
-          {view === "preview" ? "Local preview" : "Workspace"}
+          {view === "preview" ? "Static sample" : "Workspace"}
         </span>
 
         <button
@@ -497,6 +554,8 @@ export default function WebxApp() {
           className={`toolbar-button ${showFilesPanel ? "is-active" : ""}`}
           onClick={() => setShowFilesPanel((value) => !value)}
           aria-pressed={showFilesPanel}
+          aria-expanded={showFilesPanel}
+          aria-controls="project-files"
           aria-label={showFilesPanel ? "Hide files panel" : "Show files panel"}
           title={showFilesPanel ? "Hide files panel" : "Show files panel"}
         >
@@ -507,7 +566,7 @@ export default function WebxApp() {
         <button
           type="button"
           className={`toolbar-button ${view === "preview" ? "is-active" : ""}`}
-          onClick={() => setView((current) => (current === "preview" ? "workspace" : "preview"))}
+          onClick={() => setView(view === "preview" ? "workspace" : "preview")}
           aria-pressed={view === "preview"}
           aria-label={view === "preview" ? "Back to code workspace" : "Open preview"}
           title={view === "preview" ? "Back to code workspace" : "Open preview"}
@@ -527,47 +586,6 @@ export default function WebxApp() {
           <Download size={14} />
           <span className="toolbar-label">{isDownloading ? "Downloading..." : "Download"}</span>
         </button>
-
-        <div className="accessibility-control" ref={accessibilityRef}>
-          <button
-            type="button"
-            className={`toolbar-button ${showAccessibility ? "is-active" : ""}`}
-            onClick={() => setShowAccessibility((value) => !value)}
-            aria-haspopup="dialog"
-            aria-expanded={showAccessibility}
-            aria-controls="accessibility-panel"
-            aria-label="Accessibility settings"
-            title="Accessibility settings"
-          >
-            <Accessibility size={14} />
-            <span className="toolbar-label">Accessibility</span>
-          </button>
-          {showAccessibility && (
-            <div className="accessibility-panel" id="accessibility-panel" role="dialog" aria-label="Accessibility settings">
-              <div className="accessibility-panel-header">
-                <strong>Font size</strong>
-                <span>{fontScale}%</span>
-              </div>
-              <p className="accessibility-panel-copy">Adjust Site Studio text for comfortable reading.</p>
-              <div className="accessibility-controls">
-                <button type="button" className="toolbar-button" onClick={() => changeFontScale("down")} aria-label="Decrease font size" disabled={fontScale === FONT_SCALE_LEVELS[0]}>
-                  <Minus size={14} /> <span>A-</span>
-                </button>
-                <button type="button" className="toolbar-button" onClick={() => changeFontScale("reset")} aria-label="Reset font size to default">
-                  <RotateCcw size={14} /> <span>Reset</span>
-                </button>
-                <button type="button" className="toolbar-button" onClick={() => changeFontScale("up")} aria-label="Increase font size" disabled={fontScale === FONT_SCALE_LEVELS[FONT_SCALE_LEVELS.length - 1]}>
-                  <Plus size={14} /> <span>A+</span>
-                </button>
-              </div>
-              <div className="accessibility-scale" aria-hidden="true">
-                {FONT_SCALE_LEVELS.map((level) => (
-                  <span key={level} className={level === fontScale ? "active" : ""}>{level}%</span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
 
         <button type="button" className="primary-button compact publish-action" disabled title="Publishing is not connected in this preview.">
           <Rocket size={14} /> <span className="toolbar-label">Publish</span>
@@ -754,8 +772,15 @@ export default function WebxApp() {
       </div>
     </div>
   );
+  const renderFileButton = (path: string) => (
+    <button type="button" key={path} className={`tree-row file-row ${activeFile === path ? "selected" : ""}`}
+      aria-current={activeFile === path ? "true" : undefined} onClick={() => setActiveFile(path)}>
+      <FileCode2 size={14} aria-hidden="true" /> {path.split("/").pop()}
+    </button>
+  );
+
   const renderFileTree = () => (
-    <aside className="file-explorer">
+    <aside className="file-explorer" id="project-files" aria-label="Project files" hidden={!showFilesPanel}>
       <div className="subpanel-heading">
         <span>Files</span>
       </div>
@@ -765,42 +790,42 @@ export default function WebxApp() {
         {projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}
       </div>
       <div className="tree-branch">
-        <div className="tree-row folder-row"><ChevronDown size={14} aria-hidden="true" /><Folder size={14} aria-hidden="true" /> app</div>
-        <div className="tree-branch nested">
-          <div className="tree-row folder-row"><ChevronDown size={14} aria-hidden="true" /><Folder size={14} aria-hidden="true" /> (marketing)</div>
-          <div className="tree-row file-row"><FileCode2 size={14} aria-hidden="true" /> layout.tsx</div>
-          <button type="button" className={`tree-row file-row ${activeFile === "page.tsx" ? "selected" : ""}`} onClick={() => setActiveFile("page.tsx")}><FileCode2 size={14} aria-hidden="true" /> page.tsx</button>
-          <div className="tree-row file-row"><Code2 size={14} aria-hidden="true" /> globals.css</div>
-        </div>
-        <div className="tree-row folder-row collapsed"><ChevronRight size={14} aria-hidden="true" /><Folder size={14} aria-hidden="true" /> components</div>
-        <div className="tree-row folder-row collapsed"><ChevronRight size={14} aria-hidden="true" /><Folder size={14} aria-hidden="true" /> lib</div>
-        <div className="tree-row folder-row collapsed"><ChevronRight size={14} aria-hidden="true" /><Folder size={14} aria-hidden="true" /> public</div>
-        <div className="tree-row file-row"><Code2 size={14} aria-hidden="true" /> next.config.ts</div>
-        <div className="tree-row file-row"><Code2 size={14} aria-hidden="true" /> package.json</div>
-        <div className="tree-row file-row"><Code2 size={14} aria-hidden="true" /> tsconfig.json</div>
-        <div className="tree-row file-row"><Files size={14} aria-hidden="true" /> README.md</div>
+        <details open>
+          <summary className="tree-row folder-row">app</summary>
+          <div className="tree-branch nested">
+            <details open>
+              <summary className="tree-row folder-row">(marketing)</summary>
+              {renderFileButton("app/(marketing)/layout.tsx")}
+              {renderFileButton("app/(marketing)/page.tsx")}
+            </details>
+            {renderFileButton("app/globals.css")}
+          </div>
+        </details>
+        {Object.keys(files).filter((path) => !path.includes("/")).map(renderFileButton)}
       </div>
-      <div className="explorer-footer"><GitBranch size={13} aria-hidden="true" /> main <span className="footer-meta">saved</span></div>
+      <div className="explorer-footer"><GitBranch size={13} aria-hidden="true" /> main <span className="footer-meta">Session only</span></div>
     </aside>
   );
 
   const renderEditor = () => (
     <section className="code-workbench">
       <div className="editor-tabs">
-        <div className="editor-tab"><FileCode2 size={14} aria-hidden="true" /> {activeFile}<X size={12} aria-hidden="true" /></div>
+        <div className="editor-tab"><FileCode2 size={14} aria-hidden="true" /> {activeFile.split("/").pop()}</div>
         <div className="editor-tab-spacer" />
       </div>
       <div className="monaco-wrap">
         <Editor
           height="100%"
-          language={activeFile.endsWith(".css") ? "css" : "typescript"}
+          path={`${encodeURIComponent(projectName)}/${activeFile}`}
+          language={activeFile.endsWith(".css") ? "css" : activeFile.endsWith(".json") ? "json" : activeFile.endsWith(".md") ? "markdown" : "typescript"}
           theme={dark ? "vs-dark" : "light"}
           value={code}
           onChange={(value) => setCode(value || "")}
           options={{
             minimap: { enabled: false },
-            fontSize: 13,
-            lineHeight: 22,
+            fontSize: 13 * fontScale / 100,
+            lineHeight: 22 * fontScale / 100,
+            wordWrap: "on",
             fontFamily: getMonoFontFamily(),
             automaticLayout: true,
             lineNumbersMinChars: 3,
@@ -868,7 +893,7 @@ export default function WebxApp() {
 
   const renderWorkspace = () => (
     <div className={`workbench-layout ${showFilesPanel ? "files-open" : "files-closed"}`}>
-      {showFilesPanel && renderFileTree()}
+      {renderFileTree()}
       {renderEditor()}
       {renderChat()}
     </div>
@@ -876,7 +901,7 @@ export default function WebxApp() {
 
   const renderPreview = () => (
     <div className={`preview-layout ${showFilesPanel ? "files-open" : "files-closed"} ${previewMaximized ? "preview-maximized" : ""}`}>
-      {showFilesPanel && renderFileTree()}
+      {renderFileTree()}
       {!previewMaximized && (
         <aside className="preview-assistant">
           <div className="subpanel-heading"><span><Bot size={14} aria-hidden="true" /> Notes</span></div>
@@ -928,7 +953,7 @@ export default function WebxApp() {
           </button>
         </div>
         <div className="browser-toolbar">
-          <div className="address-bar"><span>http://localhost:3000</span><ExternalLink size={13} aria-hidden="true" /></div>
+          <div className="address-bar"><span>Static sample · No runtime</span><ExternalLink size={13} aria-hidden="true" /></div>
           <span className="preview-size-note">{previewDevice === "mobile" ? "Mobile viewport" : "Desktop viewport"}</span>
         </div>
         <div className="preview-viewport" data-device={previewDevice}>
@@ -982,19 +1007,57 @@ export default function WebxApp() {
     </div>
   );
 
+  const accessibilityActions = (
+    <div className="accessibility-control" ref={accessibilityRef}>
+      <button ref={accessibilityButton} type="button" className={`site-header-accessibility ${showAccessibility ? "is-active" : ""}`}
+        onClick={() => setShowAccessibility((value) => !value)} aria-haspopup="dialog" aria-expanded={showAccessibility}
+        aria-controls="accessibility-panel" aria-label="Accessibility settings" title="Accessibility settings">
+        <Accessibility size={21} strokeWidth={2.25} aria-hidden="true" />
+        <span className="toolbar-label">Accessibility</span>
+      </button>
+      {showAccessibility && (
+        <div className="accessibility-panel" id="accessibility-panel" role="dialog" aria-label="Accessibility settings">
+          <div className="accessibility-panel-header"><strong>Font size</strong><span role="status" aria-live="polite">{fontScale}%</span></div>
+          <p className="accessibility-panel-copy">Adjust WebX Studio text for comfortable reading.</p>
+          <div className="accessibility-controls">
+            <button type="button" className="toolbar-button" onClick={() => changeFontScale("down")} aria-label="Decrease font size" disabled={fontScale === FONT_SCALE_LEVELS[0]}><Minus size={14} /> <span>A-</span></button>
+            <button type="button" className="toolbar-button" onClick={() => changeFontScale("reset")} aria-label="Reset font size to default"><RotateCcw size={14} /> <span>Reset</span></button>
+            <button type="button" className="toolbar-button" onClick={() => changeFontScale("up")} aria-label="Increase font size" disabled={fontScale === FONT_SCALE_LEVELS[FONT_SCALE_LEVELS.length - 1]}><Plus size={14} /> <span>A+</span></button>
+          </div>
+          <div className="accessibility-scale" aria-hidden="true">{FONT_SCALE_LEVELS.map((level) => <span key={level} className={level === fontScale ? "active" : ""}>{level}%</span>)}</div>
+          <div className="accessibility-options">
+            <button type="button" className={`toolbar-button preference-toggle ${highContrast ? "is-active" : ""}`} aria-pressed={highContrast} onClick={() => setAccessibilityPreference("highContrast", HIGH_CONTRAST_KEY, !highContrast)}><Contrast size={14} aria-hidden="true" /> High contrast</button>
+            <button type="button" className={`toolbar-button preference-toggle ${wideSpacing ? "is-active" : ""}`} aria-pressed={wideSpacing} onClick={() => setAccessibilityPreference("wideSpacing", WIDE_SPACING_KEY, !wideSpacing)}><StretchHorizontal size={14} aria-hidden="true" /> Wide spacing</button>
+          </div>
+          <button type="button" className="toolbar-button" onClick={resetAccessibility}><RotateCcw size={14} aria-hidden="true" /> Reset to default</button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <>
+    <div inert={mobileSidebarOpen}>
     <SiteHeader
       items={siteLinks}
       page={sitePage === "home" && view !== "welcome" ? null : sitePage}
       dark={dark}
       onThemeChange={toggleTheme}
-      onNavigate={(page) => { setSitePage(page); setView("welcome"); }}
-      onAuth={() => showToast("Authentication isn't connected in this preview.")}
-    />
+       onNavigate={(page) => { setSitePage(page); setView("welcome"); }}
+       onAuth={() => showToast("Authentication isn't connected in this preview.")}
+       accessibilityActions={accessibilityActions}
+     />
+    </div>
     <div className={`studio-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${hasProjectWorkspace ? "workspace-active" : ""}`}>
       {renderSidebar()}
-      <main id="main-content" className="main-content" tabIndex={-1}>
+      <main id="main-content" className="main-content" tabIndex={-1} inert={mobileSidebarOpen}>
+        {!hasProjectWorkspace && <div className="mobile-workspace-nav">
+          <button ref={sidebarButton} type="button" className="mobile-sidebar-trigger" aria-label="Open menu"
+            aria-controls="workspace-sidebar" aria-expanded={mobileSidebarOpen} onClick={() => setMobileSidebarOpen(true)}>
+            <PanelLeft size={16} aria-hidden="true" />
+          </button>
+          <span>Workspace navigation</span>
+        </div>}
         {sitePage === "home" ? <>
         {view === "settings" && <section className="site-resource">
           <h1>Settings</h1>
@@ -1007,7 +1070,19 @@ export default function WebxApp() {
           </article>
           <article className="resource-panel">
             <h2>Accessibility</h2>
-            <p>Use the Accessibility control in the workspace toolbar to increase or decrease font size. Your setting is saved on this device.</p>
+            <p>Use the Accessibility control in the workspace toolbar to adjust text size, contrast, and spacing. Preferences are saved on this device.</p>
+            <button type="button" className="toolbar-button" onClick={() => setShowAccessibility(true)}
+              aria-label="Open accessibility settings">
+              <Accessibility size={16} aria-hidden="true" /> Accessibility settings
+            </button>
+          </article>
+          <article className="resource-panel resource-panel-wide">
+            <h2>Account</h2>
+            <p>Authentication is not connected in this preview. Log out becomes available when a real session provider is integrated.</p>
+            <button className="toolbar-button destructive-action" type="button" disabled aria-disabled="true"
+              aria-label="Log out unavailable while authentication is disconnected" title="Authentication is not connected">
+              <LogOut size={14} aria-hidden="true" /> Log out
+            </button>
           </article>
         </section>}
         {view === "welcome" && renderWelcome()}
