@@ -236,7 +236,7 @@ def create_app(
     application = FastAPI(
         title="Site Studio Agent Orchestrator",
         version="0.3.1",
-        description="Hybrid local-Ollama + Gemini free-tier six-agent orchestration for Vue.js 3 (TS) + FastAPI + PostgreSQL.",
+        description="Qwen + Gemini six-agent orchestration for Vue.js 3 (TS) + FastAPI + PostgreSQL.",
         lifespan=lifespan,
     )
     application.state.runtime = runtime
@@ -257,7 +257,7 @@ def create_app(
             "build_provider": config.build_provider,
             "model_mode": getattr(active_model, "mode", "custom"),
             "model_name": getattr(active_model, "model_name", config.local_model),
-            "local_model": config.local_model,
+            "local_model": getattr(getattr(active_model, "local_model", None), "model_name", config.local_model),
             "gemini_configured": bool(config.gemini_api_key),
             "gemini_coding_model": config.gemini_coding_model if config.gemini_api_key else None,
             "api_key_required": bool(config.api_key),
@@ -293,9 +293,9 @@ def create_app(
             "build_provider": config.build_provider,
             "model_mode": getattr(active_model, "mode", "custom"),
             "model_name": getattr(active_model, "model_name", config.local_model),
-            "ollama_model": config.local_model,
-            "local_model": config.local_model,
-            "ollama_configured": bool(config.ollama_base_url),
+            "ollama_model": config.local_model if config.qwen_provider == "ollama" else None,
+            "local_model": getattr(getattr(active_model, "local_model", None), "model_name", config.local_model),
+            "ollama_configured": config.qwen_provider == "ollama" and bool(config.ollama_base_url),
             "gemini_configured": bool(config.gemini_api_key),
             "gemini_coding_model": config.gemini_coding_model,
             "gemini_fallback_model": config.gemini_fallback_model,

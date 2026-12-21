@@ -38,12 +38,14 @@ def main() -> None:
         sys.exit(1)
 
     settings = Settings()
-    mode = (
-        f"Hybrid (local:{settings.ollama_model} + cloud:{settings.gemini_coding_model})"
-        if settings.gemini_api_key
-        else f"Ollama LIVE ({settings.ollama_model} @ {settings.ollama_base_url})"
-    )
-    ollama_status = _probe_ollama(settings.ollama_base_url, settings.ollama_model)
+    if settings.qwen_provider == "huggingface_gradio":
+        mode = f"Hosted Qwen ({settings.qwen_model_id} @ {settings.hf_space_id})"
+        ollama_status = "not used"
+    else:
+        mode = f"Ollama LIVE ({settings.ollama_model} @ {settings.ollama_base_url})"
+        ollama_status = _probe_ollama(settings.ollama_base_url, settings.ollama_model)
+    if settings.gemini_api_key:
+        mode += f" + Gemini ({settings.gemini_coding_model})"
 
     print("=" * 72)
     print("  Site Studio Agent Orchestrator (Headless FastAPI / LangGraph)")

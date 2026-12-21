@@ -19,7 +19,7 @@ from app.policy import (
     validate_candidate_paths,
     validate_dependency_manifest,
 )
-from app.schemas import ArchitectureContract, BatchFileBundle, CodeBundle, QualityReview, TestAgentOutput
+from app.schemas import ArchitectureContract, BatchFileBundle, CodeBundle, QualityReview, TestAgentOutput as AgentTestOutput
 from app.settings import Settings
 from app.store import RunStore
 from app.verification import verify_candidate
@@ -42,13 +42,13 @@ def _build_test_contract(prompt: str, compliance_profile: dict[str, Any] | None 
             }
         ],
         "api_operations": [
-            {"method": "GET", "path": "/api/v1/items", "description": "List items", "response": "200"},
-            {"method": "POST", "path": "/api/v1/items", "description": "Create item", "response": "201"},
+            {"method": "GET", "path": "/api/v1/items", "purpose": "List items"},
+            {"method": "POST", "path": "/api/v1/items", "purpose": "Create item"},
         ],
         "acceptance_checks": [f"CRUD works with WCAG 2.1 AA and privacy region={region}"],
         "assumptions": [],
         "clarifying_questions": ["Should items support archiving?"],
-        "generation_batches": [
+        "batches": [
             {
                 "id": "batch_1_all",
                 "label": "Test fixture bundle",
@@ -248,7 +248,7 @@ class _FakeModel:
             parsed = _json.loads(context)
             bundle = _build_test_bundle(parsed.get("prompt", ""), parsed.get("compliance_profile"))
             return schema.model_validate(bundle)
-        if schema is TestAgentOutput:
+        if schema is AgentTestOutput:
             return schema.model_validate(
                 {"manual_checks": [{"action": "Check CRUD", "expected_result": "Records persist"}]}
             )
@@ -397,7 +397,15 @@ class StoreTests(unittest.TestCase):
 class ApiWorkflowTests(unittest.TestCase):
     def test_end_to_end_run_with_preview_and_gated_zip_export(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            application = create_app(Settings(state_dir=Path(directory)), _FakeModel())
+            application = create_app(
+                Settings(
+                    state_dir=Path(directory),
+                    langsmith_tracing=False,
+                    gemini_api_key="",
+                    enable_local_preview_runner=False,
+                ),
+                _FakeModel(),
+            )
             with TestClient(application) as client:
                 self.assertEqual(client.get("/health").status_code, 200)
                 self.assertEqual(client.get("/v1/meta").status_code, 200)
@@ -610,7 +618,7 @@ class HybridRouterAndCheckpointTests(unittest.TestCase):
 
             calls: list[str] = []
 
-            async def fake_post(model_id: str, instructions: str, user_content: str, timeout_seconds: float) -> httpx.Response:
+            async def fake_post(model_id: str, instructions: str, user_content: str, timeout_seconds: float, role: str = "") -> httpx.Response:
                 calls.append(model_id)
                 if model_id == "gemini-helium":
                     return httpx.Response(
@@ -796,7 +804,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         from unittest.mock import AsyncMock, patch
         from app.graph import _normalize_and_validate_files
         from app.llm_router import HybridLLMRouter
-        from app.schemas import BatchFileBundle, FileItem
+        from app.schemas import BatchFileBundle, BatchFile
 
         # Empty package.json must raise a clear error in policy (for Testing/Debugging)...
         with self.assertRaisesRegex(ValueError, "empty or invalid JSON"):
@@ -804,7 +812,7 @@ class PreviewRuntimeTests(unittest.TestCase):
 
         # ...and MUST NOT abort Codegen before Testing/Debugging can repair it.
         normalized = _normalize_and_validate_files(
-            [FileItem(path="frontend/package.json", content="")]
+            [BatchFile(path="frontend/package.json", content="")]
         )
         self.assertEqual(normalized, [{"path": "frontend/package.json", "content": ""}])
 
@@ -818,7 +826,7 @@ class PreviewRuntimeTests(unittest.TestCase):
             )
             router = HybridLLMRouter(settings, local_model=_FakeModel())
 
-            async def fake_post(model_id: str, instructions: str, user_content: str, timeout_seconds: float) -> httpx.Response:
+            async def fake_post(model_id: str, instructions: str, user_content: str, timeout_seconds: float, role: str = "") -> httpx.Response:
                 if model_id == "gemini-helium":
                     return httpx.Response(200, text="")
                 return httpx.Response(

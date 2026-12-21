@@ -26,7 +26,7 @@ logger = logging.getLogger("site_studio_orchestrator.tracing")
 
 _SECRET_RE = re.compile(
     r"(?:AIza[0-9A-Za-z_-]{20,}|sk-[0-9A-Za-z_-]{16,}|lsv2_[0-9A-Za-z_-]{16,}|Bearer\s+[0-9A-Za-z._-]+|"
-    r"(?:GEMINI_API_KEY|API_KEY|OLLAMA_API_KEY|INTERNAL_SERVICE_TOKEN|LANGSMITH_API_KEY)\s*=\s*\S+)",
+    r"(?:GEMINI_API_KEY|API_KEY|OLLAMA_API_KEY|HF_TOKEN|INTERNAL_SERVICE_TOKEN|LANGSMITH_API_KEY)\s*=\s*\S+)",
     re.IGNORECASE,
 )
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")

@@ -92,6 +92,14 @@ class Settings:
     model_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("MODEL_TIMEOUT_SECONDS", "180"))
     )
+    qwen_provider: str = field(default_factory=lambda: os.getenv("QWEN_PROVIDER", "ollama").strip().lower())
+    hf_space_id: str = field(default_factory=lambda: os.getenv("HF_SPACE_ID", "anu8hav/site-studio-qwen").strip())
+    hf_token: str = field(default_factory=lambda: os.getenv("HF_TOKEN", "").strip())
+    hf_api_name: str = field(default_factory=lambda: os.getenv("HF_API_NAME", "/generate").strip())
+    qwen_model_id: str = field(default_factory=lambda: os.getenv("QWEN_MODEL_ID", "Qwen/Qwen2.5-Coder-7B-Instruct").strip())
+    qwen_max_concurrency: int = field(default_factory=lambda: int(os.getenv("QWEN_MAX_CONCURRENCY", "1")))
+    hf_queue_timeout_seconds: float = field(default_factory=lambda: float(os.getenv("HF_QUEUE_TIMEOUT_SECONDS", "30")))
+    hf_request_timeout_seconds: float = field(default_factory=lambda: float(os.getenv("HF_REQUEST_TIMEOUT_SECONDS", "75")))
 
     # Cloud Gemini API free tier (used ONLY by Codegen and Debugger retry >= 2 escalation)
     gemini_api_key: str = field(
@@ -177,3 +185,14 @@ class Settings:
             raise RuntimeError("OLLAMA_NUM_CTX must be at least 2048")
         if self.gemini_min_gap_sec < 0:
             raise RuntimeError("GEMINI_MIN_GAP_SEC cannot be negative")
+        if self.qwen_provider not in {"ollama", "huggingface_gradio"}:
+            raise RuntimeError("QWEN_PROVIDER must be 'ollama' or 'huggingface_gradio'")
+        if self.qwen_provider == "huggingface_gradio":
+            if not self.hf_token:
+                raise RuntimeError("HF_TOKEN is required when QWEN_PROVIDER=huggingface_gradio")
+            if not self.hf_space_id or not self.hf_api_name.startswith("/"):
+                raise RuntimeError("HF_SPACE_ID and HF_API_NAME must identify a Gradio endpoint")
+            if self.qwen_max_concurrency != 1:
+                raise RuntimeError("QWEN_MAX_CONCURRENCY must be 1 for the hosted Space")
+            if self.hf_queue_timeout_seconds <= 0 or self.hf_request_timeout_seconds <= 0:
+                raise RuntimeError("HF queue and request deadlines must be positive")

@@ -28,6 +28,7 @@ from pydantic import BaseModel, ValidationError
 from app.model import (
     ModelServiceError,
     OllamaStructuredModel,
+    create_model,
     strip_markdown_fences,
 )
 from app.settings import Settings
@@ -120,9 +121,9 @@ class HybridLLMRouter:
     def __init__(self, settings: Settings, local_model: Any | None = None) -> None:
         self.settings = settings
         self.local_model: OllamaStructuredModel | Any = (
-            local_model if local_model is not None else OllamaStructuredModel(settings)
+            local_model if local_model is not None else create_model(settings)
         )
-        self.local_model_name = settings.local_model
+        self.local_model_name = getattr(self.local_model, "model_name", settings.local_model)
         self.gemini_api_key = settings.gemini_api_key
         self.gemini_coding_model = settings.gemini_coding_model
         self.gemini_fallback_model = settings.gemini_fallback_model
@@ -137,13 +138,13 @@ class HybridLLMRouter:
     @property
     def mode(self) -> str:
         if self.gemini_api_key:
-            return "hybrid"
-        return "ollama"
+            return f"hybrid_{getattr(self.local_model, 'mode', 'ollama')}"
+        return getattr(self.local_model, "mode", "ollama")
 
     @property
     def model_name(self) -> str:
         if self.gemini_api_key:
-            return f"local:{self.local_model_name} + cloud:{self.gemini_coding_model}"
+            return f"qwen:{self.local_model_name} + cloud:{self.gemini_coding_model}"
         return self.local_model_name
 
     @property
@@ -191,7 +192,7 @@ class HybridLLMRouter:
         context: str,
         schema: type[T],
     ) -> T:
-        """Invoke local GPU Ollama (zero cloud API quota used, no ngrok headers)."""
+        """Invoke the configured Qwen provider."""
         result = await self.local_model.generate(role, instructions, context, schema)
         self.last_call_meta = {
             "provider": getattr(self.local_model, "mode", "ollama"),
@@ -438,7 +439,7 @@ class HybridLLMRouter:
         if not self.gemini_enabled:
             await self._log_status(
                 "FALLBACK",
-                f"GEMINI_API_KEY not set; routing {role} to local Ollama ({self.local_model_name}).",
+                f"GEMINI_API_KEY not set; routing {role} to Qwen ({self.local_model_name}).",
                 status_hook,
             )
             return await self.invoke_local(role, instructions, context, schema)
@@ -493,13 +494,13 @@ class HybridLLMRouter:
 
         await self._log_status(
             "FALLBACK",
-            f"All Gemini models exhausted ({last_exc}); falling back gracefully to local Ollama ({self.local_model_name}).",
+            f"All Gemini models exhausted ({last_exc}); falling back to Qwen ({self.local_model_name}).",
             status_hook,
         )
         result = await self.invoke_local(role, instructions, context, schema)
         await self._log_status(
             "RESUMED",
-            f"Completed {role} via local Ollama fallback ({self.local_model_name}).",
+            f"Completed {role} via Qwen fallback ({self.local_model_name}).",
             status_hook,
         )
         return result
