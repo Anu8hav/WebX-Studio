@@ -165,7 +165,7 @@ class LocalPreviewManager:
         previews_root: Path,
         enabled: bool = True,
         database_url_override: str = "",
-        startup_timeout_seconds: float = 15.0,
+        startup_timeout_seconds: float = 45.0,
     ) -> None:
         self.previews_root = previews_root.resolve()
         self.enabled = bool(enabled)
@@ -196,7 +196,6 @@ class LocalPreviewManager:
             value = os.environ.get(key)
             if value is not None:
                 env[key] = value
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONPATH"] = str(backend_dir)
         env["DATABASE_URL"] = database_url
@@ -308,10 +307,17 @@ class LocalPreviewManager:
         healthy = await self._wait_for_health(session)
         if not healthy:
             tail = _read_log_tail(log_path)
+            still_running = session.is_alive()
             await self.stop_preview(safe_id)
             detail = f"\nLogs:\n{tail}" if tail else ""
+            hint = (
+                " The backend process was still starting up/importing modules — "
+                "increase PREVIEW_STARTUP_TIMEOUT_SECONDS in .env if your machine is slow on cold starts."
+                if still_running
+                else ""
+            )
             raise PreviewRuntimeError(
-                f"Generated backend did not pass GET /healthz within {self.startup_timeout_seconds:g}s.{detail}"
+                f"Generated backend did not pass GET /healthz within {self.startup_timeout_seconds:g}s.{hint}{detail}"
             )
 
         if run_seed and (is_fresh_db or bool(self.database_url_override)):

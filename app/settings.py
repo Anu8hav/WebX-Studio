@@ -137,7 +137,7 @@ class Settings:
         default_factory=lambda: os.getenv("PREVIEW_DATABASE_URL", "").strip()
     )
     preview_startup_timeout_seconds: float = field(
-        default_factory=lambda: max(3.0, float(os.getenv("PREVIEW_STARTUP_TIMEOUT_SECONDS", "15")))
+        default_factory=lambda: max(3.0, float(os.getenv("PREVIEW_STARTUP_TIMEOUT_SECONDS", "45")))
     )
 
     @property
