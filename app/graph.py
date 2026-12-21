@@ -376,7 +376,7 @@ def build_graph(
             "Supervisor is still scoping the request.",
             "supervisor",
             prompts.SUPERVISOR,
-            f"{state['prompt']}\n\n{format_compliance_prompt_block(profile)}",
+            f"PRIMARY_USER_REQUEST (build THIS exact app — never change the topic or invent a users table unless asked):\n{state['prompt']}\n\n{format_compliance_prompt_block(profile)}",
             SupervisorOutput,
             use_coding_llm=False,
         )
@@ -400,12 +400,17 @@ def build_graph(
             else f"Architecture agent (local Ollama) is planning complex contract & batches ({profile['label']}).",
         )
         plan_context: dict[str, Any] = {
+            "PRIMARY_USER_REQUEST": state["prompt"],
             "prompt": state["prompt"],
+            "domain_rule": (
+                "EVERY page, entity, DB table, KPI, filter, and route MUST belong to PRIMARY_USER_REQUEST. "
+                "Do NOT invent a compliance workspace, SageData, stewards, retention days, or a users table unless explicitly requested."
+            ),
             "supervisor_summary": state.get("supervisor_summary", ""),
             "clarifying_questions": state.get("clarifying_questions", []),
             "target": state["stack"],
             "compliance_profile": profile,
-            "compliance_rules": format_compliance_prompt_block(profile),
+            "secondary_compliance_overlay": format_compliance_prompt_block(profile),
         }
         if is_revision and state.get("plan"):
             plan_context["previous_plan"] = state["plan"]

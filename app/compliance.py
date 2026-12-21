@@ -184,6 +184,16 @@ WCAG_AA_POLICY_PACK: dict[str, Any] = {
                 "status/toast announcements, and @media (prefers-reduced-motion: reduce)."
             ),
         },
+        {
+            "id": "wcag_visible_toolbar",
+            "title": "Visible Accessibility Controls Panel",
+            "requirement": (
+                "Render a clearly labeled 'Accessibility' button in the header opening a keyboard-accessible "
+                "dialog/panel (role='dialog', aria-modal='true', Escape to close) with working live toggles: "
+                "High Contrast mode (data-contrast='high'), Text Size switcher (A-/A/A+), Readable Spacing, "
+                "Reduce Motion, Underline Links, Reset, and a Keyboard Shortcuts summary."
+            ),
+        },
     ],
     "clarifying_questions": [],
 }
@@ -259,25 +269,28 @@ def resolve_compliance_profile(
 
 
 def format_compliance_prompt_block(profile: dict[str, Any] | None) -> str:
-    """Render a compact, token-efficient policy checklist for agent context injection."""
+    """Render a compact, domain-first policy overlay for agent context injection."""
     active = profile or resolve_compliance_profile("", "global")
     region = active.get("region", "global")
     lines = [
-        f"ACTIVE COMPLIANCE PROFILE: {active.get('label', 'Global · WCAG 2.1 AA')} (region={region}, source={active.get('source', 'default_global')})",
-        "You MUST implement ALL controls listed below in frontend/preview.html, frontend/src/App.vue, and backend/app/main.py (where API routes apply):",
+        "SECONDARY COMPLIANCE & ACCESSIBILITY OVERLAY (DO NOT CHANGE THE USER'S APP DOMAIN!):",
+        "- The user's requested app ALWAYS defines the app name, hero heading, KPIs, entities, database tables, filters, and seed records.",
+        "- NEVER rename the app into a compliance portal/data catalog, and NEVER invent a `users` table, login, KYC, stewards, or retention days unless the user explicitly asked for them.",
+        "- Keep privacy notice/consent/rights compact inside the footer + Privacy modal (never overtaking the main workspace).",
+        f"- Active profile: {active.get('label', 'Global · WCAG 2.1 AA')} (region={region}, source={active.get('source', 'default_global')})",
     ]
     if region in {"india", "both"}:
-        lines.append("\n[DPDP Act 2023 — India]")
+        lines.append("\n[DPDP Act 2023 — India (compact footer/modal + optional standalone ConsentRecord without fake users FK)]")
         for rule in DPDP_POLICY_PACK["rules"]:
             lines.append(f"- {rule['title']}: {rule['requirement']}")
     if region in {"europe", "both"}:
-        lines.append("\n[GDPR — Europe]")
+        lines.append("\n[GDPR — Europe (compact footer/banner/modal + optional standalone ConsentRecord without fake users FK)]")
         for rule in GDPR_POLICY_PACK["rules"]:
             lines.append(f"- {rule['title']}: {rule['requirement']}")
-    lines.append("\n[WCAG 2.1 AA Accessibility — Always Required]")
+    lines.append("\n[WCAG 2.1 AA Accessibility — ALWAYS VISIBLE & INTERACTIVE ON EVERY SITE]")
     for rule in WCAG_AA_POLICY_PACK["rules"]:
         lines.append(f"- {rule['title']}: {rule['requirement']}")
-    lines.append(f"\nNote: Include a concise disclaimer: \"{DISCLAIMER_TEXT}\"")
+    lines.append(f"\nNote: Include a concise disclaimer in the footer/Privacy modal: \"{DISCLAIMER_TEXT}\"")
     return "\n".join(lines)
 
 

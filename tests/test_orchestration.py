@@ -80,13 +80,16 @@ def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = 
     if region in {"india", "both"}:
         privacy_html += (
             '<div class="dpdp-notice">DPDP Privacy Notice: purpose and data principal rights. '
-            '<a href="#grievance">Grievance Officer</a></div>'
+            '<a href="#grievance">Grievance Officer</a> · '
+            'Data Protection Board of India complaint path.</div>'
             '<label for="dpdp-consent"><input id="dpdp-consent" name="dpdp-consent" type="checkbox" />'
             'I withdraw or give consent</label>'
         )
     if region in {"europe", "both"}:
         privacy_html += (
-            '<div class="gdpr-banner">GDPR Cookie Preferences '
+            '<div class="gdpr-banner">GDPR Privacy Notice · Lawful basis: consent · Retention: 365 days · '
+            'DPO contact: dpo@example.com · Data Subject Export &amp; Erasure available. '
+            'GDPR Cookie Preferences '
             '<button type="button">Reject All</button>'
             '<button type="button">Accept All</button>'
             '<button type="button">Manage Preferences</button></div>'
@@ -96,20 +99,25 @@ def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = 
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
 <title>Test App</title>
 <style>
-  :root {{ --bg: #0f172a; --fg: #f8fafc; }}
-  body {{ margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }}
-  :focus-visible {{ outline: 2px solid #38bdf8; outline-offset: 2px; }}
+  :root {{ --bg: #0f172a; --fg: #f8fafc; --surface: #1e293b; --border: #334155; --accent: #38bdf8; }}
+  :root[data-contrast="high"] {{ --bg: #000000; --fg: #ffffff; --surface: #0a0a0a; --border: #ffffff; --accent: #ffff00; }}
+  body {{ margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; line-height: 1.5; }}
+  header, main, footer {{ max-width: 960px; margin: 0 auto; padding: 16px; }}
+  :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
   .skip-link {{ position: absolute; left: -9999px; }}
-  .skip-link:focus {{ left: 8px; top: 8px; }}
-  .card {{ padding: 16px; border: 1px solid #334155; }}
+  .skip-link:focus {{ left: 8px; top: 8px; background: var(--surface); color: var(--fg); padding: 8px 12px; }}
+  .card {{ padding: 16px; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; margin-bottom: 10px; }}
+  @media (prefers-reduced-motion: reduce) {{ * {{ transition: none !important; animation: none !important; }} }}
 </style>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to main content</a>
-<header><h1>Test Workspace App</h1></header>
+<header>
+  <h1>Test Workspace App</h1>
+  <button type="button" id="a11y-btn" aria-haspopup="dialog" aria-controls="a11y-dialog">Accessibility</button>
+</header>
 <main id="main-content" role="main">
   <section aria-label="Create record">
     <form id="item-form">
@@ -126,17 +134,27 @@ def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = 
     <div class="card">Sample Record 1</div>
     <div class="card">Sample Record 2</div>
   </section>
-  {privacy_html}
+  <div id="a11y-dialog" role="dialog" aria-modal="true" aria-labelledby="a11y-title" hidden>
+    <h2 id="a11y-title">Accessibility Controls</h2>
+    <button type="button" id="contrast-toggle" aria-pressed="false">High Contrast</button>
+    <button type="button" id="text-inc" aria-label="Increase text size">A+</button>
+    <button type="button" id="a11y-close">Close</button>
+  </div>
 </main>
+<footer>
+  {privacy_html}
+  <p>Automated compliance scaffolding supports readiness.</p>
+</footer>
 <script>
-  const state = {{ items: ["Sample Record 1", "Sample Record 2"] }};
+  const state = {{ items: ["Sample Record 1", "Sample Record 2"], highContrast: false, fontScale: 100 }};
   const form = document.getElementById("item-form");
   const input = document.getElementById("item-name");
   const search = document.getElementById("item-search");
   const list = document.getElementById("items-list");
+  const dialog = document.getElementById("a11y-dialog");
   function render() {{
     const q = (search.value || "").toLowerCase();
-    list.innerHTML = "";
+    list.textContent = "";
     state.items.filter(x => x.toLowerCase().includes(q)).forEach(name => {{
       const d = document.createElement("div");
       d.className = "card";
@@ -151,6 +169,18 @@ def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = 
     input.value = "";
     render();
   }});
+  document.getElementById("a11y-btn").addEventListener("click", () => {{ dialog.hidden = false; }});
+  document.getElementById("a11y-close").addEventListener("click", () => {{ dialog.hidden = true; }});
+  document.getElementById("contrast-toggle").addEventListener("click", (e) => {{
+    state.highContrast = !state.highContrast;
+    document.documentElement.setAttribute("data-contrast", state.highContrast ? "high" : "normal");
+    e.currentTarget.setAttribute("aria-pressed", String(state.highContrast));
+  }});
+  document.getElementById("text-inc").addEventListener("click", () => {{
+    state.fontScale = Math.min(130, state.fontScale + 10);
+    document.documentElement.style.fontSize = state.fontScale + "%";
+  }});
+  document.addEventListener("keydown", (e) => {{ if (e.key === "Escape") dialog.hidden = true; }});
   search.addEventListener("input", render);
   render();
 </script>
@@ -180,6 +210,7 @@ def _build_test_bundle(prompt: str, compliance_profile: dict[str, Any] | None = 
         {"path": "backend/app/schemas.py", "content": "from pydantic import BaseModel\nclass ItemCreate(BaseModel):\n    name: str\n"},
         {"path": "backend/app/database.py", "content": "# Database session fixture\n"},
         {"path": "backend/migrations/001_init.sql", "content": "CREATE TABLE items (id SERIAL PRIMARY KEY, name TEXT NOT NULL);\n"},
+        {"path": "backend/migrations/README.md", "content": "# Migrations\n\nSchema initialized via SQLAlchemy Base.metadata.create_all.\n"},
         {"path": "backend/seed.py", "content": "# Seed data fixture\n"},
         {"path": "backend/tests/test_api.py", "content": "def test_healthz():\n    assert True\n"},
         {
@@ -820,6 +851,30 @@ class PreviewRuntimeTests(unittest.TestCase):
 
         recovered = asyncio.run(run_empty_body_check())
         self.assertEqual(recovered.files[0].path, "README.md")
+
+    def test_domain_first_compliance_block_and_visible_accessibility_checks(self) -> None:
+        from app.compliance import format_compliance_prompt_block
+        from app.verification import _check_accessibility
+
+        block = format_compliance_prompt_block(resolve_compliance_profile("Expense tracker", "india"))
+        self.assertIn("DO NOT CHANGE THE USER'S APP DOMAIN", block)
+        self.assertIn("Visible Accessibility Controls Panel", block)
+        self.assertIn("never invent a `users` table".lower(), block.lower())
+
+        invisible_only = (
+            '<html lang="en"><head><style>:focus-visible{outline:2px solid #000}'
+            '@media (prefers-reduced-motion: reduce){*{animation:none}}</style></head>'
+            '<body><a href="#main-content">Skip to main content</a>'
+            '<header><h1>Expenses</h1></header>'
+            '<main id="main-content"><label for="x">Title</label><input id="x">'
+            '<div aria-live="polite"></div><div role="dialog" aria-modal="true"></div></main>'
+            '<footer>Done</footer></body></html>'
+        )
+        missing = _check_accessibility(invisible_only)
+        self.assertTrue(any("Accessibility" in item for item in missing), missing)
+        self.assertTrue(any("High Contrast" in item for item in missing), missing)
+        self.assertTrue(any("Text Size" in item for item in missing), missing)
+        self.assertTrue(any("Escape" in item for item in missing), missing)
 
 
 if __name__ == "__main__":

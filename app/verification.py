@@ -74,6 +74,7 @@ def _check_preview_quality(content: str) -> list[str]:
 
 
 def _check_accessibility(preview_html: str) -> list[str]:
+    lower = preview_html.lower()
     issues: list[str] = []
     if not re.search(r"<html[^>]*\blang\s*=\s*['\"]?[a-z]{2}", preview_html, re.IGNORECASE):
         issues.append("missing <html lang='en'>")
@@ -92,6 +93,14 @@ def _check_accessibility(preview_html: str) -> list[str]:
         issues.append("missing :focus-visible keyboard focus styles")
     if "prefers-reduced-motion" not in preview_html:
         issues.append("missing prefers-reduced-motion CSS rule")
+    if "accessibility" not in lower:
+        issues.append("missing visible 'Accessibility' button/panel control in UI")
+    if not re.search(r"high[\s-]*contrast|data-contrast", lower):
+        issues.append("missing interactive High Contrast mode toggle")
+    if not re.search(r"text[\s-]*size|font[\s-]*size|fontscale|a\+", lower):
+        issues.append("missing interactive Text Size (A-/A/A+) control")
+    if not re.search(r"\bescape\b", lower):
+        issues.append("missing Escape key handler to close accessible dialogs")
     return issues
 
 
