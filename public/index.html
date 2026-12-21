@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Bounded six-agent orchestration service for Vue.js + FastAPI + PostgreSQL prototypes with human approval gates, code inspection, and sandboxed live preview.">
+  <meta property="og:title" content="Site Studio Orchestrator">
+  <meta property="og:description" content="Six-agent full-stack web builder with live preview, human approval gates, and local Ollama support.">
+  <title>Site Studio Orchestrator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <a href="#workspace" class="brand" id="brand-home">Site Studio</a>
+
+      <nav class="topnav" aria-label="Primary navigation">
+        <button type="button" class="nav-link active" data-route="workspace">Workspace</button>
+        <button type="button" class="nav-link" data-route="agents">Agents</button>
+        <button type="button" class="nav-link" data-route="benchmark">Benchmark</button>
+        <button type="button" class="nav-link" data-route="docs">Docs</button>
+      </nav>
+
+      <div class="top-action">
+        <button type="button" class="btn btn-primary" id="top-export-btn" disabled>Download ZIP</button>
+      </div>
+    </header>
+
+    <!-- WORKSPACE VIEW -->
+    <main id="view-workspace" class="view view-workspace active">
+      <aside class="sidebar" aria-label="Prompt and agent controls">
+        <div class="sidebar-section">
+          <div class="section-row">
+            <label for="prompt-input" class="section-label">Describe your website</label>
+            <span class="meta-text" id="model-mode-label">Checking adapter...</span>
+          </div>
+
+          <form id="run-form" class="composer">
+            <textarea
+              id="prompt-input"
+              rows="4"
+              minlength="10"
+              maxlength="12000"
+              required
+              placeholder="Build a product catalog where users can add products with name and price, then filter by category."
+            ></textarea>
+            <div class="composer-footer">
+              <span class="meta-text">Vue 3 · FastAPI · PostgreSQL</span>
+              <div class="composer-buttons">
+                <button type="button" class="btn btn-secondary" id="cancel-btn" hidden>Cancel</button>
+                <button type="submit" class="btn btn-primary" id="run-btn">Generate</button>
+              </div>
+            </div>
+          </form>
+
+          <div class="starter-row" id="starter-row" aria-label="Starter prompts"></div>
+
+          <div class="run-status-line" aria-live="polite">
+            <span id="run-status-text">Ready</span>
+            <span aria-hidden="true">·</span>
+            <span class="mono tabular" id="run-clock">00:00</span>
+          </div>
+
+          <details class="key-config" id="key-config" hidden>
+            <summary>Service API key</summary>
+            <input type="password" id="api-key-input" placeholder="Enter X-API-Key" autocomplete="off">
+          </details>
+        </div>
+
+        <!-- Gate 1: Plan Approval & Refinement -->
+        <section class="gate-box" id="plan-gate" hidden aria-labelledby="plan-gate-heading">
+          <div class="gate-kicker">Approval gate 1 of 2</div>
+          <h2 id="plan-gate-heading">Review &amp; refine plan</h2>
+          <p>Review the architecture contract, pick a visual direction, and add any extra requirements before generating code.</p>
+          <div class="gate-questions" id="plan-questions-wrap" hidden>
+            <div class="gate-sub-label">Questions &amp; optional additions</div>
+            <ul class="gate-question-list" id="plan-questions-list"></ul>
+          </div>
+          <div class="gate-sub-label">Visual direction</div>
+          <div class="style-chip-row" id="style-chip-row" role="group" aria-label="Visual direction presets">
+            <button type="button" class="style-chip active" data-style="Clean Light SaaS">Clean Light SaaS</button>
+            <button type="button" class="style-chip" data-style="Warm Editorial">Warm Editorial</button>
+            <button type="button" class="style-chip" data-style="Deep Slate Dark">Deep Slate Dark</button>
+            <button type="button" class="style-chip" data-style="Emerald Studio">Emerald Studio</button>
+          </div>
+          <label for="plan-feedback-input" class="gate-sub-label">Additional requirements or plan changes</label>
+          <textarea
+            id="plan-feedback-input"
+            class="gate-textarea"
+            rows="3"
+            maxlength="2000"
+            placeholder="e.g. Add priority badges, upvote button, sorting by votes, and a due date field..."
+          ></textarea>
+          <div class="gate-actions-stack">
+            <button type="button" class="btn btn-primary" id="approve-plan-btn">Approve &amp; generate</button>
+            <div class="gate-buttons">
+              <button type="button" class="btn btn-secondary" id="revise-plan-btn">Revise plan</button>
+              <button type="button" class="btn btn-secondary" id="reject-plan-btn">Reject</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Gate 2: Candidate Review & Revision -->
+        <section class="gate-box" id="review-gate" hidden aria-labelledby="review-gate-heading">
+          <div class="gate-kicker">Approval gate 2 of 2</div>
+          <h2 id="review-gate-heading">Review generated app</h2>
+          <p id="review-summary">Interact with the live preview and inspect generated files before approving.</p>
+          <label for="review-feedback-input" class="gate-sub-label">Request design or feature changes</label>
+          <textarea
+            id="review-feedback-input"
+            class="gate-textarea"
+            rows="3"
+            maxlength="2000"
+            placeholder="e.g. Make cards more spacious, switch to dark theme, add CSV export or sorting..."
+          ></textarea>
+          <div class="gate-actions-stack">
+            <button type="button" class="btn btn-primary" id="approve-candidate-btn">Approve</button>
+            <div class="gate-buttons">
+              <button type="button" class="btn btn-secondary" id="revise-candidate-btn">Apply changes</button>
+              <button type="button" class="btn btn-secondary" id="reject-candidate-btn">Reject</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="sidebar-section">
+          <div class="section-row">
+            <h2 class="section-label">Pipeline</h2>
+            <span class="meta-text" id="run-id-label">No active run</span>
+          </div>
+          <ol class="agent-list" id="agent-list">
+            <li class="agent-row" data-agent="supervisor">
+              <span class="agent-index">01</span>
+              <span class="agent-title">Supervisor</span>
+              <span class="agent-state">Queued</span>
+            </li>
+            <li class="agent-row" data-agent="architecture">
+              <span class="agent-index">02</span>
+              <span class="agent-title">Architecture</span>
+              <span class="agent-state">Queued</span>
+            </li>
+            <li class="agent-row" data-agent="code_generation">
+              <span class="agent-index">03</span>
+              <span class="agent-title">Code generation</span>
+              <span class="agent-state">Queued</span>
+            </li>
+            <li class="agent-row" data-agent="testing">
+              <span class="agent-index">04</span>
+              <span class="agent-title">Testing</span>
+              <span class="agent-state">Queued</span>
+            </li>
+            <li class="agent-row" data-agent="debugging">
+              <span class="agent-index">05</span>
+              <span class="agent-title">Debugging</span>
+              <span class="agent-state">Queued</span>
+            </li>
+            <li class="agent-row" data-agent="code_quality">
+              <span class="agent-index">06</span>
+              <span class="agent-title">Code quality</span>
+              <span class="agent-state">Queued</span>
+            </li>
+          </ol>
+        </div>
+
+        <div class="sidebar-section activity-section">
+          <div class="section-row">
+            <h2 class="section-label">Activity</h2>
+            <span class="meta-text tabular" id="event-count">0 events</span>
+          </div>
+          <ul class="activity-list" id="activity-list" aria-live="polite">
+            <li class="activity-empty">Submit a prompt to start the six-agent pipeline.</li>
+          </ul>
+        </div>
+      </aside>
+
+      <section class="canvas" aria-label="Generated output workspace">
+        <div class="canvas-toolbar">
+          <div class="segmented" role="tablist" aria-label="Workspace view">
+            <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-tab="preview">Live Preview</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="code">Code</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-tab="plan">Plan &amp; Checks</button>
+          </div>
+
+          <div class="canvas-controls" id="preview-controls">
+            <div class="segmented" role="group" aria-label="Preview viewport">
+              <button type="button" class="seg-btn active" data-viewport="desktop">Desktop</button>
+              <button type="button" class="seg-btn" data-viewport="tablet">Tablet</button>
+              <button type="button" class="seg-btn" data-viewport="mobile">Mobile</button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="reload-preview-btn" disabled>Reload</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="download-preview-btn" disabled>Save HTML</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="fullscreen-preview-btn" disabled>Expand</button>
+          </div>
+
+          <div class="canvas-controls" id="code-controls" hidden>
+            <span class="meta-text tabular" id="file-count-label">0 files</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="copy-file-btn" disabled>Copy file</button>
+          </div>
+        </div>
+
+        <!-- Live Preview Pane -->
+        <div id="tab-preview" class="tab-panel active">
+          <div class="preview-stage" id="preview-stage">
+            <div class="preview-empty" id="preview-empty">
+              <h2>Interactive live preview</h2>
+              <p>Enter a prompt on the left, approve the architecture plan, and interact with the generated web app right here inside a sandboxed preview frame.</p>
+              <div class="preview-empty-hint">Vue 3 + FastAPI + PostgreSQL · Zero-build preview.html</div>
+            </div>
+            <div class="preview-frame-wrap" id="preview-frame-wrap" hidden>
+              <iframe
+                id="preview-iframe"
+                title="Generated application live preview"
+                sandbox="allow-scripts"
+                referrerpolicy="no-referrer"
+              ></iframe>
+            </div>
+          </div>
+        </div>
+
+        <!-- Code Pane -->
+        <div id="tab-code" class="tab-panel" hidden>
+          <div class="code-workbench">
+            <aside class="file-tree" id="file-tree" aria-label="Generated files">
+              <div class="tree-empty">Generated files will appear here.</div>
+            </aside>
+            <div class="code-viewer">
+              <div class="code-header">
+                <span class="mono" id="active-file-path">No file selected</span>
+                <span class="meta-text mono tabular" id="active-file-meta"></span>
+              </div>
+              <pre class="code-pre" id="code-pre"><code>Select a generated file to inspect its source code.</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Plan & Checks Pane -->
+        <div id="tab-plan" class="tab-panel" hidden>
+          <div class="plan-scroll" id="plan-scroll">
+            <div class="preview-empty">
+              <h2>Architecture plan &amp; static verification</h2>
+              <p>When a run begins, you can review the supervisor scope, editable architecture contract, static verification results, manual checks, and code quality findings here.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- AGENTS VIEW -->
+    <section id="view-agents" class="view view-page" hidden>
+      <div class="page-inner">
+        <div class="page-head">
+          <h1>Six-agent orchestration</h1>
+          <p id="agents-subtitle">CO-STAR structured roles tuned for local Ollama qwen2.5-coder:7b and Vue 3 + FastAPI + PostgreSQL output.</p>
+        </div>
+        <div class="info-strip" id="runtime-summary"></div>
+        <div class="agents-grid" id="agents-grid"></div>
+        <div class="allowlist-panel" id="allowlist-panel"></div>
+      </div>
+    </section>
+
+    <!-- BENCHMARK VIEW -->
+    <section id="view-benchmark" class="view view-page" hidden>
+      <div class="page-inner">
+        <div class="page-head">
+          <h1>Benchmark suite</h1>
+          <p>Fixed five-task evaluation dataset covering CRUD, persistence after restart, filtering, and invalid-input rejection.</p>
+        </div>
+        <div class="benchmark-list" id="benchmark-list"></div>
+      </div>
+    </section>
+
+    <!-- DOCS VIEW -->
+    <section id="view-docs" class="view view-page" hidden>
+      <div class="page-inner docs-layout">
+        <aside class="docs-nav" id="docs-nav" aria-label="Documentation sections"></aside>
+        <article class="docs-content" id="docs-content"></article>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>
