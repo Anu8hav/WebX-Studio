@@ -1,21 +1,23 @@
 """B03 backend integration: project state, snapshots and restoration adapter."""
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import PurePosixPath
 from typing import Protocol
 
-import psycopg
-
-from app.config import get_settings
+from app.database import runtime_session
 
 BLOCKED_DIRS = {".git", ".next", ".pytest_cache", ".venv", "__pycache__", "dist", "node_modules", "venv"}
 BLOCKED_NAMES = {".env", ".ds_store", ".npmrc", ".pypirc"}
 
 
 class AgentAdapter(Protocol):
-    """Loosely coupled boundary for a future Srudeep implementation."""
+    """Payload-only restore boundary for a future Srudeep implementation.
+
+    Adapters receive a validated project payload and return a result dict. Auth,
+    DB access, network calls, retries and sandbox lifecycle stay outside this
+    boundary; no real provider or Daytona adapter is implemented here.
+    """
 
     def restore(self, payload: dict) -> dict: ...
 
@@ -37,18 +39,6 @@ class DeterministicAgentAdapter:
             "message_count": len(payload["conversation"]),
             "plan_revision": (payload["approved_plan"] or {}).get("revision"),
         }
-
-
-@contextmanager
-def runtime_session(user_id: str, dsn: str | None = None):
-    dsn = dsn or get_settings().runtime_database_dsn
-    if not dsn:
-        raise ValueError("RUNTIME_DATABASE_DSN is not configured")
-    with psycopg.connect(dsn) as conn:
-        with conn.transaction():
-            conn.execute("SELECT set_config('app.user_id', %s, true)", (user_id,))
-            conn.execute("SELECT set_config('app.is_platform_admin', %s, true)", ("false",))
-            yield conn
 
 
 def _safe_path(path: str) -> str:

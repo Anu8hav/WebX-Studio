@@ -4,7 +4,6 @@ import time
 from collections import defaultdict, deque
 
 import bcrypt
-import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +11,13 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from app.config import get_settings
+from app.database import (
+    DatabaseUnavailable,
+    auth_session,
+    check_database,
+    get_database_settings,
+    runtime_session,
+)
 
 settings = get_settings()
 logging.basicConfig(
@@ -87,7 +93,7 @@ def password_matches(password: str, encoded_hash: str) -> bool:
 
 
 def lookup_credentials(email: str, dsn: str) -> tuple[str, str] | None:
-    with psycopg.connect(dsn) as conn:
+    with auth_session(dsn) as conn:
         row = conn.execute(
             "SELECT user_id, password_hash FROM app.auth_lookup(%s)", (email,)
         ).fetchone()
@@ -96,16 +102,13 @@ def lookup_credentials(email: str, dsn: str) -> tuple[str, str] | None:
     return str(row[0]), row[1]
 
 
-def load_projects(user_id: str, dsn: str) -> list[dict]:
-    with psycopg.connect(dsn) as conn:
-        with conn.transaction():
-            conn.execute("SELECT set_config('app.user_id', %s, true)", (user_id,))
-            conn.execute("SELECT set_config('app.is_platform_admin', %s, true)", ("false",))
-            rows = conn.execute(
-                "SELECT id, workspace_id, created_by, name, description, framework, "
-                "status, created_at, updated_at FROM workspace.projects "
-                "ORDER BY updated_at DESC, id"
-            ).fetchall()
+def load_projects(user_id: str, dsn: str | None = None) -> list[dict]:
+    with runtime_session(user_id, dsn) as conn:
+        rows = conn.execute(
+            "SELECT id, workspace_id, created_by, name, description, framework, "
+            "status, created_at, updated_at FROM workspace.projects "
+            "ORDER BY updated_at DESC, id"
+        ).fetchall()
     return [dict(zip(PROJECT_COLUMNS, row)) for row in rows]
 
 
@@ -126,14 +129,27 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "workspace-service"}
 
 
+@app.get("/ready")
+def readiness() -> dict[str, str]:
+    try:
+        check_database()
+    except DatabaseUnavailable as exc:
+        logger.warning("database readiness failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"status": "ok", "database": "ok"}
+
+
 @app.get("/projects")
 def list_projects(
     request: Request,
     credentials: HTTPBasicCredentials | None = Depends(basic_auth),
 ) -> list[dict]:
     settings = get_settings()
-    if not settings.runtime_database_dsn or not settings.auth_database_dsn:
-        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        runtime_dsn, auth_dsn = get_database_settings()
+    except DatabaseUnavailable as exc:
+        logger.warning("database configuration rejected: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
 
     denied = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -146,10 +162,10 @@ def list_projects(
         raise denied
 
     try:
-        account = lookup_credentials(credentials.username, settings.auth_database_dsn)
-    except psycopg.Error:
-        logger.exception("authentication database error")
-        raise HTTPException(status_code=503, detail="Authentication unavailable")
+        account = lookup_credentials(credentials.username, auth_dsn)
+    except DatabaseUnavailable as exc:
+        logger.warning("authentication database error: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
     if account is None or not password_matches(credentials.password, account[1]):
         record_failure(client_key, settings)
         logger.warning("authentication failed")
@@ -157,7 +173,7 @@ def list_projects(
 
     clear_attempts(client_key)
     try:
-        return load_projects(account[0], settings.runtime_database_dsn)
-    except psycopg.Error:
-        logger.exception("workspace database error")
-        raise HTTPException(status_code=503, detail="Workspace data unavailable")
+        return load_projects(account[0], runtime_dsn)
+    except DatabaseUnavailable as exc:
+        logger.warning("workspace database error: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))

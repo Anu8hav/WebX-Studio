@@ -1,9 +1,9 @@
-# Workspace Service (B01 foundation; current B02 source proof)
+# Workspace Service (B01 foundation; B02 source proof; B04 DB boundary)
 
-FastAPI service plus test-only source round-trip proof for Site Studio. B01 provides liveness/docs/config. Current B02 proves source persistence, restoration and ZIP export; the earlier projects API is preserved as partial B04/B05/B06.
+FastAPI service plus test-only source round-trip proof for Site Studio. B01 provides liveness/docs/config. B02 proves source persistence, restoration and ZIP export. B04 adds a reusable database boundary; the projects API remains a preserved integration proof.
 
 ## Scope
-- Includes: FastAPI app metadata, env config, configurable CORS, `GET /health`, OpenAPI/Swagger, safe error handling, minimal logging, health tests; Basic authentication through `app.auth_lookup`; transaction-local runtime identity; `GET /projects`; B02 source-tree persistence/restore/ZIP proof tests.
+- Includes: FastAPI app metadata, env config, configurable CORS, `GET /health`, DB-aware `GET /ready`, OpenAPI/Swagger, safe error handling, minimal logging; validated, separate auth/runtime DB sessions with transaction-local identity; `GET /projects`; B02 source-tree persistence/restore/ZIP proof tests.
 - Excludes (later milestones): production ZIP endpoints, project creation, agent/build services, Redis, Docker packaging, browser-facing frontend wiring.
 
 ## Requirements
@@ -23,7 +23,7 @@ Copy `.env.example` to `.env` and adjust values. No credentials required.
 - `AUTH_DATABASE_DSN` - DSN for `site_studio_auth`; only `app.auth_lookup` is called through it.
 - `AUTH_FAILURE_LIMIT`, `AUTH_FAILURE_WINDOW_SECONDS` - per-process Basic-auth failure ceiling.
 
-Both DSNs are required for `/projects`. `GET /health` stays public and liveness-only.
+Both DSNs are required for `/projects` and `/ready`; they must use different database roles. `GET /health` stays public and liveness-only. Invalid or unreachable DB configuration returns a safe `503` without credentials in the response.
 
 ## Setup (Windows PowerShell 5.1)
 ```powershell
@@ -60,15 +60,17 @@ cd /path/to/Webx-Studio/backend/workspace-service
 
 ## Verify
 - Health: `GET http://127.0.0.1:8000/health` -> `{"status":"ok","service":"workspace-service"}`
+- Readiness: `GET http://127.0.0.1:8000/ready` -> `{"status":"ok","database":"ok"}` when both configured DB roles connect
 - Swagger: `http://127.0.0.1:8000/docs`
 - OpenAPI: `http://127.0.0.1:8000/openapi.json`
 
-Health confirms application liveness only (no DB/agent readiness).
+Health confirms application liveness only (no DB/agent dependency). Readiness checks DB configuration and connectivity only; it does not verify schema grants or agent services.
 
-### Preserved prior work (partial B04/B05/B06): projects API
+### Preserved projects API on the B04 database boundary
 - `GET /projects` requires HTTP Basic credentials (`email` as username).
 - Credentials are verified with `app.auth_lookup` on the auth connection; passwords are checked with bcrypt outside SQL.
 - Project reads use a separate runtime connection inside a transaction with `app.user_id` and `app.is_platform_admin=false`; no identity or admin flag is accepted from the caller.
+- `app/database.py` owns DSN validation, short-lived connections, separate auth/runtime sessions, transaction-local identity and rollback/cleanup.
 - Missing, inactive, erased or wrong-credential accounts get the same `401 Invalid credentials`.
 - Responses expose real DB columns: `id`, `workspace_id`, `created_by`, `name`, `description`, `framework`, `status`, `created_at`, `updated_at`.
 - The failure limiter is per service process. Use TLS and a shared limiter before multi-instance production use.
@@ -84,7 +86,7 @@ cd /path/to/Webx-Studio/backend/workspace-service
 .venv/bin/python -m pytest -q
 ```
 
-The default suite needs no database. The preserved projects-API integration test reuses `backend/db/tests/run_acceptance.py` to provision a disposable PG16 cluster, applies migrations `0001`–`0005` and every existing SQL suite, then exercises FastAPI against the real `site_studio_auth` and `site_studio_runtime` roles:
+The default suite needs no database. The preserved projects-API integration test reuses `backend/db/tests/run_acceptance.py` to provision a disposable PG16 cluster, applies migrations `0001`–`0007` and every existing SQL suite, then exercises FastAPI against the real `site_studio_auth` and `site_studio_runtime` roles:
 
 ```bash
 cd /path/to/Webx-Studio/backend/workspace-service

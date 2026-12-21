@@ -18,8 +18,14 @@ def auth_header(username="member_a@example.test", password="pw"):
 
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
-    monkeypatch.setenv("RUNTIME_DATABASE_DSN", "runtime-dsn")
-    monkeypatch.setenv("AUTH_DATABASE_DSN", "auth-dsn")
+    monkeypatch.setenv(
+        "RUNTIME_DATABASE_DSN",
+        "host=127.0.0.1 dbname=test user=site_studio_runtime",
+    )
+    monkeypatch.setenv(
+        "AUTH_DATABASE_DSN",
+        "host=127.0.0.1 dbname=test user=site_studio_auth",
+    )
     get_settings.cache_clear()
     main.clear_attempts("testclient")
     yield
@@ -48,7 +54,10 @@ def test_authenticated_projects_use_verified_identity(monkeypatch):
     response = client.get("/projects", headers=auth_header())
     assert response.status_code == 200
     assert response.json() == [{"id": "p1", "name": "Project A"}]
-    assert seen["args"] == (user_id, "runtime-dsn")
+    assert seen["args"] == (
+        user_id,
+        "host=127.0.0.1 dbname=test user=site_studio_runtime",
+    )
 
 
 def test_invalid_password_is_uniform(monkeypatch):

@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.config import get_settings
+from app.database import runtime_session
 
 DB_TESTS = Path(__file__).resolve().parents[2] / "db" / "tests"
 sys.path.insert(0, str(DB_TESTS))
@@ -158,3 +159,62 @@ def test_identity_does_not_leak_into_a_fresh_runtime_session(configured):
         admin = conn.execute("SELECT app.is_platform_admin()").fetchone()[0]
     assert user_id is None
     assert admin is False
+
+
+def test_readiness_checks_configured_database_roles(configured):
+    response = TestClient(main.app).get("/ready")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "database": "ok"}
+
+
+def test_runtime_session_commits_rolls_back_and_clears_identity(configured):
+    marker = "b04-" + secrets.token_hex(8)
+    dsn = configured["runtime_dsn"]
+
+    with runtime_session(USER_A, dsn) as conn:
+        conn.execute(
+            "INSERT INTO orchestration.project_messages "
+            "(project_id, user_id, role, content) VALUES (%s, %s, 'user', %s)",
+            ("aaaaaaaa-2000-0000-0000-000000000001", USER_A, marker),
+        )
+        identity = conn.execute(
+            "SELECT app.current_user_id(), app.is_platform_admin()"
+        ).fetchone()
+    assert (str(identity[0]), identity[1]) == (USER_A, False)
+
+    with runtime_session(USER_A, dsn) as conn:
+        committed = conn.execute(
+            "SELECT count(*) FROM orchestration.project_messages WHERE content = %s",
+            (marker,),
+        ).fetchone()[0]
+    assert committed == 1
+
+    with pytest.raises(RuntimeError, match="force rollback"):
+        with runtime_session(USER_A, dsn) as conn:
+            conn.execute(
+                "INSERT INTO orchestration.project_messages "
+                "(project_id, user_id, role, content) VALUES (%s, %s, 'user', %s)",
+                ("aaaaaaaa-2000-0000-0000-000000000001", USER_A, marker + "-rollback"),
+            )
+            raise RuntimeError("force rollback")
+
+    with runtime_session(USER_A, dsn) as conn:
+        rolled_back = conn.execute(
+            "SELECT count(*) FROM orchestration.project_messages WHERE content = %s",
+            (marker + "-rollback",),
+        ).fetchone()[0]
+    assert rolled_back == 0
+
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute(
+            "SELECT app.current_user_id(), app.is_platform_admin()"
+        ).fetchone() == (None, False)
+
+
+def test_auth_and_runtime_database_roles_are_separate(configured):
+    with psycopg.connect(configured["auth_dsn"]) as conn:
+        with pytest.raises(psycopg.Error):
+            conn.execute("SELECT 1 FROM workspace.projects LIMIT 1")
+    with psycopg.connect(configured["runtime_dsn"]) as conn:
+        with pytest.raises(psycopg.Error):
+            conn.execute("SELECT * FROM app.auth_lookup('member_a@example.test')")
