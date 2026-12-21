@@ -51,12 +51,24 @@ const themeInitScript = `(() => {
     ? theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content",
     document.documentElement.dataset.theme === "dark" ? "#14111f" : "#fff8ec");
+  let scale = 100;
+  try {
+    const saved = Number(localStorage.getItem("site-studio-font-scale"));
+    if ([85, 90, 100, 110, 125, 150, 200].includes(saved)) scale = saved;
+  } catch {}
+  document.documentElement.dataset.fontScale = String(scale);
+  document.documentElement.style.setProperty("--app-font-scale", String(scale / 100));
+  for (const [key, attribute] of [["site-studio-high-contrast", "highContrast"], ["site-studio-wide-spacing", "wideSpacing"]]) {
+    let enabled = false;
+    try { enabled = localStorage.getItem(key) === "true"; } catch {}
+    document.documentElement.dataset[attribute] = String(enabled);
+  }
 })();`;
 
 export const metadata: Metadata = {
-  title: "Site Studio",
+  title: "WebX Studio",
   description: "A workspace for building websites.",
-  icons: { icon: "/favicon.svg" },
+  icons: { icon: "/webx-studio.svg" },
 };
 
 export const viewport: Viewport = {

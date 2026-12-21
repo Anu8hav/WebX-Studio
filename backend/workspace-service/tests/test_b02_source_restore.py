@@ -275,12 +275,14 @@ print('SMOKE: FastAPI CRUD created and read 6 PostgreSQL tasks')
     print(result.stdout.strip())
 
     frontend = extracted / "frontend"
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    assert npm is not None, "npm is required for the B02 frontend smoke test"
     subprocess.run(
-        ["npm", "install", "--prefer-offline", "--no-audit", "--no-fund"],
+        [npm, "install", "--prefer-offline", "--no-audit", "--no-fund"],
         cwd=frontend, capture_output=True, text=True, check=True, timeout=600,
     )
     subprocess.run(
-        ["npm", "run", "build"], cwd=frontend,
+        [npm, "run", "build"], cwd=frontend,
         capture_output=True, text=True, check=True, timeout=600,
     )
     assert (frontend / "dist/index.html").is_file()
