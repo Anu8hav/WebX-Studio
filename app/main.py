@@ -213,7 +213,8 @@ def create_app(
     application.state.settings = config
 
     @application.get("/healthz")
-    async def healthz(response: Response) -> dict[str, Any]:
+    @application.get("/health")
+    async def health(response: Response) -> dict[str, Any]:
         if not runtime.get("graph"):
             response.status_code = 503
             return {"status": "starting"}
