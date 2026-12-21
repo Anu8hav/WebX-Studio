@@ -11,7 +11,7 @@ import hashlib
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class PersistenceError(RuntimeError):
@@ -84,6 +84,7 @@ class BuildDiagnostic(BaseModel):
 
 
 class BuildRequest(BaseModel):
+    _attempt: int = PrivateAttr(default=0)
     project_id: str
     run_id: str
     revision_id: str

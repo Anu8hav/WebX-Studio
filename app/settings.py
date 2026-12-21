@@ -52,6 +52,9 @@ class Settings:
     build_service_url: str = field(
         default_factory=lambda: os.getenv("BUILD_SERVICE_URL", "http://localhost:8002").strip().rstrip("/")
     )
+    build_service_internal_key: str = field(
+        default_factory=lambda: os.getenv("BUILD_SERVICE_INTERNAL_KEY", "").strip(), repr=False
+    )
     internal_service_token: str = field(
         default_factory=lambda: os.getenv("INTERNAL_SERVICE_TOKEN", "").strip(), repr=False
     )
@@ -184,7 +187,7 @@ class Settings:
             raise RuntimeError("BUILD_PROVIDER must be 'static', 'http', or 'daytona'")
         if self.build_provider == "http" and not self.build_service_url:
             raise RuntimeError("BUILD_SERVICE_URL is required when BUILD_PROVIDER=http")
-        if self.build_provider == "http" and not self.internal_service_token.strip():
+        if self.build_provider == "http" and not (self.build_service_internal_key or self.internal_service_token).strip():
             raise RuntimeError("INTERNAL_SERVICE_TOKEN is required when BUILD_PROVIDER=http")
         if self.persistence_mode == "remote" and not self.internal_service_token.strip():
             raise RuntimeError("INTERNAL_SERVICE_TOKEN is required when PERSISTENCE_MODE=remote")

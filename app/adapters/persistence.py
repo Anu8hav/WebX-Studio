@@ -186,6 +186,14 @@ class LocalPersistenceAdapter:
         return {"mode": "local", "status": "ok"}
 
 
+class WorkspaceUnavailable(PersistenceError):
+    pass
+
+
+class BatchTooLarge(PersistenceError):
+    pass
+
+
 class RemoteWorkspaceClient:
     """Typed HTTP client for the authoritative Workspace Service (PostgreSQL, default :8000).
 
@@ -278,6 +286,16 @@ class RemoteWorkspaceClient:
                 return receipt["revision_id"]
         raise PersistenceError("Authenticated Workspace user approval and commit required")
 
+    async def verify_command(self, run_id, command_id, stop=None):
+        if stop:
+            body = {"stop_authorization": stop}
+        else:
+            proof = self._credentials.get(run_id, {}).get("proof")
+            if not proof:
+                raise PersistenceError("Assignment required")
+            body = {"run_authorization_grant": proof}
+        return await self._request("POST", f"/internal/runs/{run_id}/commands/{command_id}/verify", json=body)
+
     def forget_run(self, run_id):
         self._credentials.pop(run_id, None)
         self._locks.pop(run_id, None)
@@ -297,14 +315,18 @@ class RemoteWorkspaceClient:
                     method, url, headers=headers, **kwargs
                 )
         except httpx.TimeoutException as exc:
-            raise PersistenceError(
+            raise WorkspaceUnavailable(
                 f"Workspace Service timed out ({method} {path} @ {self.base_url})"
             ) from exc
         except httpx.RequestError as exc:
-            raise PersistenceError(
+            raise WorkspaceUnavailable(
                 f"Workspace Service unreachable ({type(exc).__name__} @ {self.base_url})"
             ) from exc
 
+        if response.status_code >= 500:
+            raise WorkspaceUnavailable("Workspace unavailable")
+        if response.status_code == 413 and path.endswith("/files/batch"):
+            raise BatchTooLarge("Workspace batch exceeds response limit")
         if response.status_code == 409:
             raise RevisionConflictError(
                 "Workspace revision conflict (HTTP 409)"
@@ -342,12 +364,19 @@ class RemoteWorkspaceClient:
     ) -> list[ProjectFileContent]:
         if not paths:
             return []
-        data = await self._request(
-            "POST",
-            f"/projects/{project_id}/files/batch",
-            json={"revision_id": revision_id, "paths": paths},
-            delegation_run=self._run_for(project_id, revision_id),
-        )
+        try:
+            data = await self._request(
+                "POST",
+                f"/projects/{project_id}/files/batch",
+                json={"revision_id": revision_id, "paths": paths},
+                delegation_run=self._run_for(project_id, revision_id),
+            )
+        except BatchTooLarge:
+            if len(paths) <= 1:
+                raise
+            mid = len(paths) // 2
+            return (await self.get_files(project_id,revision_id,paths[:mid])
+                    + await self.get_files(project_id,revision_id,paths[mid:]))
         raw_files = data.get("files") or []
         return [ProjectFileContent.model_validate(item) for item in raw_files]
 

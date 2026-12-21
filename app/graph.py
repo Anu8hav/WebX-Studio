@@ -243,6 +243,7 @@ class AgentState(TypedDict, total=False):
     supervisor_summary: str
     clarifying_questions: list[str]
     plan: dict[str, Any]
+    plan_command_id: str
     plan_approved: bool
     plan_revise: bool
     candidate: list[dict[str, str]]
@@ -515,10 +516,24 @@ def build_graph(
         source = []
         if remote:
             manifest = await persistence.get_project_manifest(state["project_id"], state["base_revision"])
-            paths = [f.path for f in manifest.files]
-            for offset in range(0, len(paths), 25):
-                batch = await persistence.get_files(state["project_id"], state["base_revision"], paths[offset:offset+25])
+            if (manifest.project_id != state["project_id"] or manifest.revision_id != state["base_revision"]
+                    or len(manifest.files) > 1000):
+                raise ValueError("Workspace manifest mismatch")
+            groups = []
+            size = 0
+            for entry in manifest.files:
+                if not groups or len(groups[-1]) == 25 or size + entry.size_bytes > 300_000:
+                    groups.append([])
+                    size = 0
+                groups[-1].append(entry.path)
+                size += entry.size_bytes
+            for paths in groups:
+                batch = await persistence.get_files(state["project_id"], state["base_revision"], paths)
+                if sorted(f.path for f in batch) != sorted(paths):
+                    raise ValueError("Workspace source incomplete")
                 source.extend({"path": f.path, "content": f.content} for f in batch)
+            if (source or manifest.source_hash) and compute_source_hash(source) != manifest.source_hash:
+                raise ValueError("Workspace source mismatch")
         started = time.monotonic()
         profile = _active_profile(state)
         adapter_mode = getattr(model, "mode", "custom")
@@ -641,6 +656,7 @@ def build_graph(
                 "Refining architecture plan with your additional requirements.",
             )
             return {
+                "plan_command_id": decision.get("command_id", ""),
                 "plan_approved": False,
                 "plan_revise": True,
                 "feedback": feedback,
@@ -655,6 +671,7 @@ def build_graph(
                 "Plan was rejected by the reviewer.",
             )
             return {
+                "plan_command_id": decision.get("command_id", ""),
                 "plan_approved": False,
                 "plan_revise": False,
                 "feedback": feedback,
@@ -675,6 +692,7 @@ def build_graph(
         )
         return {
             "plan": plan,
+            "plan_command_id": decision.get("command_id", ""),
             "plan_approved": True,
             "plan_revise": False,
             "feedback": feedback,
@@ -902,8 +920,7 @@ def build_graph(
             "verifying",
             f"Testing agent (local Ollama) is running {active_build_provider.mode} verification, WCAG 2.1 AA & privacy checks ({profile['label']}).",
         )
-        build_result = await active_build_provider.verify_and_build(
-            BuildRequest(
+        build_request = BuildRequest(
                 project_id=state.get("project_id", ""),
                 run_id=state["run_id"],
                 revision_id=state.get("base_revision", "local"),
@@ -912,8 +929,9 @@ def build_graph(
                 acceptance_checks=state["plan"]["acceptance_checks"],
                 compliance_profile=profile,
                 test_profile=active_build_provider.mode,
-            )
         )
+        build_request._attempt = state.get("repair_count", 0)
+        build_result = await active_build_provider.verify_and_build(build_request)
         verification = {
             "profile": build_result.profile,
             "passed": build_result.passed,
@@ -1109,7 +1127,7 @@ def build_graph(
                 progress,
                 state,
                 "human_review",
-                "awaiting_review",
+                "awaiting_user_approval" if remote else "awaiting_review",
                 "Verified candidate is ready for human review and live preview.",
             )
         _trace(

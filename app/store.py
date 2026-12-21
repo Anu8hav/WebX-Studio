@@ -61,6 +61,29 @@ class RunStore:
                     run_id TEXT NOT NULL REFERENCES runs(run_id),
                     PRIMARY KEY (project_id, idempotency_key)
                 );
+                CREATE TABLE IF NOT EXISTS build_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    source_hash TEXT NOT NULL,
+                    attempt INTEGER NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    UNIQUE(run_id,source_hash,attempt)
+                );
+                CREATE TABLE IF NOT EXISTS commands (
+                    command_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    base_revision TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    candidate_id TEXT,
+                    source_hash TEXT,
+                    sandbox_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    cleanup_status TEXT NOT NULL DEFAULT 'pending',
+                    error_code TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS commands_run ON commands(run_id,created_at);
                 CREATE TABLE IF NOT EXISTS events (
                     run_id TEXT NOT NULL REFERENCES runs(run_id),
                     sequence INTEGER NOT NULL,
@@ -212,11 +235,11 @@ class RunStore:
             )
         return results
 
-    def get_events(self, run_id: str, after: int = 0) -> list[dict[str, Any]]:
+    def get_events(self, run_id: str, after: int = 0, limit: int = -1) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT * FROM events WHERE run_id=? AND sequence>? ORDER BY sequence",
-                (run_id, after),
+                "SELECT * FROM events WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT ?",
+                (run_id, after, limit),
             ).fetchall()
         return [
             {
@@ -246,3 +269,53 @@ class RunStore:
             }
             for row in rows
         ]
+
+
+    def build_operation(self, request, attempt):
+        import uuid
+        fingerprint = hashlib.sha256(encode_json(request.model_dump(mode="json")).encode()).hexdigest()
+        scope = (request.run_id, request.source_hash, attempt)
+        with self._connect() as conn:
+            inserted = conn.execute("INSERT OR IGNORE INTO build_operations VALUES (?,?,?,?,?)",
+                                    (str(uuid.uuid4()), *scope, fingerprint))
+            row = conn.execute("SELECT operation_id,fingerprint FROM build_operations "
+                               "WHERE run_id=? AND source_hash=? AND attempt=?", scope).fetchone()
+            if row["fingerprint"] != fingerprint:
+                raise ValueError("Build request changed")
+            return row["operation_id"], bool(inserted.rowcount)
+
+    def operation_ids(self, run_id):
+        with self._connect() as conn:
+            return [r[0] for r in conn.execute("SELECT operation_id FROM build_operations WHERE run_id=?", (run_id,))]
+
+    def record_command(self, data):
+        payload = data["payload"]
+        with self._connect() as conn:
+            conn.execute("INSERT INTO commands(command_id,run_id,project_id,base_revision,kind,candidate_id,"
+                         "source_hash,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                         (data["command_id"],data["run_id"],data["project_id"],data["base_revision"],
+                          data["kind"],payload.get("candidate_id"),payload.get("source_hash"),data["created_at"]))
+
+    def command(self, command_id):
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM commands WHERE command_id=?", (command_id,)).fetchone()
+            return dict(row) if row else None
+
+    def bind_preview(self, command_id, sandbox_id):
+        if not isinstance(sandbox_id,str) or not sandbox_id:
+            raise ValueError("Missing sandbox binding")
+        with self._connect() as conn:
+            conn.execute("UPDATE commands SET sandbox_id=? WHERE command_id=? AND kind='preview_start'",
+                         (sandbox_id,command_id))
+
+    def latest_preview(self, run_id):
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM commands WHERE run_id=? AND kind IN "
+                               "('preview_start','preview_stop','cancel') ORDER BY created_at DESC LIMIT 1",
+                               (run_id,)).fetchone()
+            return dict(row) if row else None
+
+    def command_status(self, command_id, status, cleanup="complete", error=None):
+        with self._connect() as conn:
+            conn.execute("UPDATE commands SET status=?,cleanup_status=?,error_code=? WHERE command_id=?",
+                         (status,cleanup,error,command_id))
