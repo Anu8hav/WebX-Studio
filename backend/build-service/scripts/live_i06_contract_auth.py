@@ -13,7 +13,9 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -65,13 +67,11 @@ def _wait_health(port: int, proc: subprocess.Popen, timeout: float = 20.0) -> No
     raise RuntimeError(f"uvicorn on port {port} did not become healthy")
 
 
-def _start_service(port: int, internal_key: str | None) -> subprocess.Popen:
+def _start_service(port: int, internal_key: str | None, state_dir: str) -> subprocess.Popen:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
-    if internal_key is None:
-        env.pop("BUILD_SERVICE_INTERNAL_KEY", None)
-    else:
-        env["BUILD_SERVICE_INTERNAL_KEY"] = internal_key
+    env["SITE_STUDIO_STATE_DIR"] = state_dir
+    env["BUILD_SERVICE_INTERNAL_KEY"] = internal_key or ""
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -103,7 +103,7 @@ def _stop(proc: subprocess.Popen) -> None:
             proc.wait(timeout=10)
 
 
-def main() -> None:
+def main(state_dir: str) -> None:
     settings = get_settings()
     print(
         "settings_loader "
@@ -143,7 +143,7 @@ def main() -> None:
     assert compute_source_hash(files) == independent_hash
     print("source_hash=matches_ai_web_algorithm", flush=True)
 
-    missing_key_proc = _start_service(18012, None)
+    missing_key_proc = _start_service(18012, None, state_dir)
     try:
         response = httpx.get(
             "http://127.0.0.1:18012/preview/status?run_id=contract-check",
@@ -155,7 +155,7 @@ def main() -> None:
         _stop(missing_key_proc)
 
     ephemeral_key = secrets.token_urlsafe(32)
-    keyed_proc = _start_service(18013, ephemeral_key)
+    keyed_proc = _start_service(18013, ephemeral_key, state_dir)
     try:
         url = "http://127.0.0.1:18013/preview/status?run_id=contract-check"
         no_key = httpx.get(url, timeout=5.0)
@@ -187,7 +187,7 @@ def main() -> None:
         build_response = httpx.post(
             "http://127.0.0.1:18013/builds",
             json=payload,
-            headers={"X-Internal-Service-Key": ephemeral_key},
+            headers={"X-Internal-Service-Key": ephemeral_key, "Idempotency-Key": str(uuid.uuid4())},
             timeout=15.0,
         )
         result = BuildResult.model_validate(build_response.json())
@@ -208,4 +208,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory() as state_dir:
+        main(state_dir)

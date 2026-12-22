@@ -8,35 +8,14 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.preview import PreviewManager
-
-
-class FakePreviewManager:
-    def __init__(self) -> None:
-        self.started = []
-        self.stopped = []
-        self.url = "https://preview.example.test/signed"
-
-    def start(self, run_id, files, sandbox_id=None):
-        self.started.append((run_id, files, sandbox_id))
-        return {"status": "running", "sandbox_id": "sbx-1", "port": 5173, "expires_at": "later"}
-
-    def status(self, run_id):
-        return {"status": "running", "sandbox_id": "sbx-1", "port": 5173, "expires_at": "later"}
-
-    def signed_url(self, run_id):
-        return self.url
-
-    def stop(self, run_id):
-        self.stopped.append(run_id)
 
 
 def _app():
-    return create_app(preview_manager=FakePreviewManager())
+    return create_app()
 
 
 def _headers():
-    return {"X-Internal-Service-Key": "test-build-key-123"}
+    return {"X-Internal-Service-Key": "test-build-key-123", "Idempotency-Key": "build-test-key"}
 
 
 class TestHealthReadiness:
@@ -73,6 +52,11 @@ class TestAuthentication:
             assert client.get("/preview/url?run_id=r").status_code == 401
             assert client.post("/preview/stop", json={"run_id": "r"}).status_code == 401
 
+    def test_build_control_endpoints_require_key(self):
+        with TestClient(_app()) as client:
+            assert client.get("/builds/operations/test-key").status_code == 401
+            assert client.post("/builds/operations/test-key/cancel").status_code == 401
+
 
 class TestBuilds:
     def test_builds_with_auth_returns_result(self, monkeypatch):
@@ -81,7 +65,7 @@ class TestBuilds:
         monkeypatch.setattr(
             main_module,
             "verify_frontend_build",
-            lambda files: {
+            lambda files, **kwargs: {
                 "profile": "daytona_frontend_build",
                 "passed": True,
                 "failure_category": None,
@@ -176,13 +160,6 @@ class TestBuilds:
         from unittest.mock import patch
 
         # Construction alone must not touch Daytona (lazy initialization).
-        with patch("app.sandbox.Daytona") as sandbox_daytona, patch(
-            "app.preview.Daytona"
-        ) as preview_daytona:
-            assert create_app() is not None
+        with patch("app.sandbox.Daytona") as sandbox_daytona, TestClient(create_app()) as client:
+            assert client.get("/ready").status_code == 200
             sandbox_daytona.assert_not_called()
-            preview_daytona.assert_not_called()
-            m = PreviewManager()
-            assert m._client is None
-            sandbox_daytona.assert_not_called()
-            preview_daytona.assert_not_called()

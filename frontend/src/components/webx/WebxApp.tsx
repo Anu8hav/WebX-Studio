@@ -1,14 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useCallback, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import {
   Accessibility,
   Contrast,
-  Activity,
   ArrowRight,
-  BarChart3,
-  BookOpen,
   Bot,
   Check,
   ChevronDown,
@@ -23,7 +20,6 @@ import {
   FolderTree,
   GitBranch,
   LayoutDashboard,
-  LayoutGrid,
   LogOut,
   Layers,
   type LucideIcon,
@@ -32,19 +28,18 @@ import {
   Minus,
   Monitor,
   PanelLeft,
-  Play,
   Plus,
   RotateCcw,
   Rocket,
   Search,
   Send,
   Settings,
-  ShoppingCart,
   Smartphone,
   StretchHorizontal,
   X,
-  Zap,
 } from "lucide-react";
+import { dto, type Session } from "@/lib/api/workspace";
+import { useWorkspace } from "./useWorkspace";
 import SiteHeader from "./SiteHeader";
 import { siteLinks, type SitePage } from "./siteNavigation";
 import { createZipBlob, downloadBlob, slugifyProjectName } from "@/lib/download-project";
@@ -59,100 +54,15 @@ const Editor = dynamic(() => import("@monaco-editor/react"), {
 
 type View = "welcome" | "projects" | "new-project" | "workspace" | "preview" | "settings";
 
-interface Project {
-  name: string;
-  description: string;
-  icon: LucideIcon;
-  branch: string;
-  updated: string;
-}
-
 const FONT_SCALE_LEVELS = [85, 90, 100, 110, 125, 150, 200] as const;
 const FONT_SCALE_KEY = "site-studio-font-scale";
 const HIGH_CONTRAST_KEY = "site-studio-high-contrast";
 const WIDE_SPACING_KEY = "site-studio-wide-spacing";
 
-const projects: Project[] = [
-  {
-    name: "Acme Marketing Site",
-    description: "A marketing site for a small team, with pages that are easy to update.",
-    icon: Layers,
-    branch: "main",
-    updated: "12 min ago",
-  },
-  {
-    name: "ShopKit",
-    description: "An online shop with checkout and a simple admin area.",
-    icon: ShoppingCart,
-    branch: "main",
-    updated: "1 hr ago",
-  },
-  {
-    name: "Analytics Dashboard",
-    description: "Weekly product numbers and customer trends in one view.",
-    icon: BarChart3,
-    branch: "main",
-    updated: "3 hr ago",
-  },
-  {
-    name: "Docs Hub",
-    description: "Product guides, searchable notes, and release history.",
-    icon: BookOpen,
-    branch: "main",
-    updated: "6 hr ago",
-  },
-  {
-    name: "SaaS Starter",
-    description: "A starting point for a subscription app with teams and billing.",
-    icon: Zap,
-    branch: "main",
-    updated: "1 day ago",
-  },
-  {
-    name: "Portfolio v2",
-    description: "A personal site for recent work, writing, and contact details.",
-    icon: LayoutGrid,
-    branch: "main",
-    updated: "2 days ago",
-  },
-];
-
 const navItems: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "projects", label: "Projects", icon: LayoutDashboard },
   { id: "new-project", label: "New project", icon: Plus },
 ];
-
-const starterCode = `import Image from "next/image"
-import { Button } from "@/components/ui/button"
-import { Hero } from "@/components/marketing/hero"
-import { Features } from "@/components/marketing/features"
-import { Pricing } from "@/components/marketing/pricing"
-
-export default function Page() {
-  return (
-    <main className="min-h-screen">
-      <Hero />
-      <Features />
-      <Pricing />
-    </main>
-  )
-}`;
-
-// Only files with available content belong to this local snapshot.
-const starterFiles: Record<string, string> = {
-  "app/(marketing)/page.tsx": starterCode,
-  "app/(marketing)/layout.tsx": `import "../globals.css";\n\nexport default function Layout({ children }: { children: React.ReactNode }) {\n  return <html lang="en"><body>{children}</body></html>;\n}\n`,
-  "app/globals.css": "body { margin: 0; font-family: system-ui, sans-serif; }\n",
-  "package.json": JSON.stringify({
-    name: "site-studio-snapshot", private: true, version: "0.1.0",
-    scripts: { dev: "next dev", build: "next build", start: "next start" },
-    dependencies: { next: "16.5.3", react: "19.3.1", "react-dom": "19.3.1" },
-  }, null, 2) + "\n",
-  "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "preserve", strict: true, module: "esnext", moduleResolution: "bundler" }, include: ["**/*.ts", "**/*.tsx"] }, null, 2) + "\n",
-  "next.config.ts": "export default {};\n",
-  "README.md": "# Local workspace snapshot\n\nOnly the files shown in the explorer are available. The sample page references components that are not provided. This is not a complete runnable app. Preview is static and does not execute these files. AI, runtime, publishing and backend storage are not connected.\n",
-  ".gitignore": "node_modules\n.next\n.env*\ndist\n.DS_Store\n",
-};
 
 function subscribeFontScale(onChange: () => void) {
   const observer = new MutationObserver(onChange);
@@ -187,8 +97,24 @@ function subscribeTheme(onChange: () => void) {
 const getDarkTheme = () => document.documentElement.dataset.theme === "dark";
 const getServerTheme = () => false;
 
-export default function WebxApp() {
-  const [view, updateView] = useState<View>("welcome");
+export default function WebxApp({ initialProject, initialProjects = false }: { initialProject?: string; initialProjects?: boolean }) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [intent, setIntent] = useState<View>(initialProject || initialProjects ? "projects" : "welcome");
+  const [notice, setNotice] = useState("");
+  const expire = useCallback(() => { setNotice("Your session expired. Sign in again."); setSession(null); }, []);
+  useEffect(() => {
+    if (!session) return;
+    const timer = setTimeout(expire, session.expires_in * 1000);
+    return () => clearTimeout(timer);
+  }, [session, expire]);
+  return <Studio key={session?.access_token ?? "guest"} {...{session, setSession, intent, setIntent, notice, setNotice, expire, initialProject}} />;
+}
+
+function Studio({ session, setSession, intent, setIntent, notice, setNotice, expire, initialProject }: {
+  session: Session | null; setSession: (s: Session | null) => void; intent: View; setIntent: (v: View) => void;
+  notice: string; setNotice: (s: string) => void; expire: () => void; initialProject?: string;
+}) {
+  const [view, updateView] = useState<View>(intent);
   // Initialized to "home" so server and client renders agree during hydration;
   // the mount effect below adopts any deep-linked hash (e.g. #templates).
   const [sitePage, setSitePage] = useState<SitePage>("home");
@@ -206,21 +132,27 @@ export default function WebxApp() {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [projectName, setProjectName] = useState("Acme Marketing Site");
   const [projectTitle, setProjectTitle] = useState("");
-  const [createdProjects, setCreatedProjects] = useState<Project[]>([]);
-  const [activeProjectDescription, setActiveProjectDescription] = useState("");
+  const [demoMode, setDemoMode] = useState(false);
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [prompt, setPrompt] = useState("");
-  const [projectFiles, setProjectFiles] = useState<Record<string, Record<string, string>>>({});
-  const projectKey = `project:${projectName}`;
-  const files = projectFiles[projectKey] ?? starterFiles;
-  const [activeFile, setActiveFile] = useState("app/(marketing)/page.tsx");
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [register, setRegister] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const [actionError, setActionError] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const studio = useWorkspace(session, expire, view === "preview");
+  const projectName = studio.project?.name ?? "";
+  const fixtureProject = studio.project?.description?.startsWith("[WEBX_DEMO_QUICKNOTES_V1] ") ?? false;
+  const wsId = workspaceId || studio.workspaces.data?.[0]?.id || "";
+  const files = studio.files;
+  const [selectedFile, setActiveFile] = useState("");
+  const activeFile = Object.hasOwn(files,selectedFile) ? selectedFile : Object.keys(files)[0] ?? "";
   const code = files[activeFile] ?? "";
-  const setCode = (content: string) => setProjectFiles((current) => ({
-    ...current, [projectKey]: { ...(current[projectKey] ?? starterFiles), [activeFile]: content },
-  }));
-  const [terminalTab, setTerminalTab] = useState("Terminal");
+  const [terminalTab, setTerminalTab] = useState("Output");
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
   const [showFilesPanel, setShowFilesPanel] = useState(false);
   const [previewMaximized, setPreviewMaximized] = useState(false);
@@ -244,6 +176,7 @@ export default function WebxApp() {
       setShowAccessibility(false);
     }
     setMobileSidebarOpen(false);
+    setActionError("");
     updateView(next);
     document.getElementById("main-content")?.focus();
   };
@@ -258,7 +191,7 @@ export default function WebxApp() {
       setMobileSidebarOpen(false);
       updateView("welcome");
     };
-    syncPage();
+    if (window.location.hash) syncPage();
     window.addEventListener("hashchange", syncPage);
     return () => window.removeEventListener("hashchange", syncPage);
   }, []);
@@ -324,55 +257,83 @@ export default function WebxApp() {
     return () => window.removeEventListener("resize", closeMobileSidebar);
   }, []);
 
-  const filteredProjects = useMemo(
-    () =>
-      [...createdProjects, ...projects].filter((project) =>
-        `${project.name} ${project.description}`.toLowerCase().includes(search.toLowerCase())
-      ),
-    [createdProjects, search]
-  );
-
+  const filteredProjects = (studio.projects.data ?? []).filter(p => p.workspace_id === wsId && (showArchived || p.status !== "archived") &&
+    (p.name + " " + (p.description ?? "")).toLowerCase().includes(search.toLowerCase()));
   const showToast = (message: string) => setToast(message);
-
-  const openProject = (name = "Acme Marketing Site", description?: string) => {
-    setProjectName(name);
-    setActiveProjectDescription(
-      description ?? [...createdProjects, ...projects].find((project) => project.name === name)?.description ?? ""
-    );
-    setView("workspace");
+  async function act(work: () => Promise<void>) {
+    if (sending.current) return;
+    sending.current = true; setBusy(true); setActionError("");
+    try { await work(); }
+    catch (e) { setActionError(e instanceof Error ? e.message : "Workspace request failed."); }
+    finally { sending.current = false; setBusy(false); }
+  }
+  const openProject = (id: string) => act(async () => {
+    await studio.open(id); setPrompt(""); setFeedback(""); setView("workspace");
+    await studio.projects.refetch();
+  });
+  const deleteProject = (project: { id: string; name: string }) => {
+    if (sending.current) return;
+    if (!window.confirm(`Permanent deletion is unavailable. Archive “${project.name}” instead? Source and application databases are kept. You can reopen it from archived projects.`)) return;
+    void act(async () => {
+      await studio.api("/projects/" + project.id + "/archive", dto.reopened, "POST");
+      showToast("Project archived.");
+      const refreshed = await studio.projects.refetch();
+      if (refreshed.isError) throw new Error("Project archived, but the list could not refresh. Reload the page to update projects.");
+    });
   };
-
-  const createProject = () => {
-    const name = projectTitle.trim();
-    const description = prompt.trim();
-
-    if (!name || !description) {
-      showToast("Add a project name and a short description to continue.");
-      return;
-    }
-
-    if ([...createdProjects, ...projects].some((project) => project.name.toLowerCase() === name.toLowerCase())) {
-      showToast("A project with that name already exists.");
-      return;
-    }
-
-    const project: Project = { name, description, icon: Layers, branch: "main", updated: "just now" };
-    setCreatedProjects((current) => [project, ...current]);
-    setProjectName(name);
-    setActiveProjectDescription(description);
-    setPrompt("");
-    setProjectTitle("");
-    setView("workspace");
-  };
-
-  const sendPrompt = () => {
-    if (!prompt.trim()) {
-      showToast("Describe what you want to build first.");
-      return;
-    }
-    showToast("AI chat isn't connected yet. Your message wasn't sent.");
-  };
-
+  const createProject = () => act(async () => {
+    const description = demoMode ? "[WEBX_DEMO_QUICKNOTES_V1] QuickNotes deterministic fixture demo. No AI inference. Vue/FastAPI/PostgreSQL-ready source; Daytona preview uses isolated SQLite." : prompt.trim();
+    if (description.length < 10 || !projectTitle.trim()) throw new Error("Enter a project name and a brief of at least 10 characters.");
+    const p = await studio.api("/projects",dto.project,"POST",{ workspace_id: wsId, name: demoMode ? "QuickNotes — Demo fixture" : projectTitle.trim(),
+      description: description.slice(0,1000), framework: "vue-fastapi-postgres" },true);
+    studio.setProject(p); studio.setRunId(""); setView("workspace");
+    await studio.projects.refetch();
+    await studio.start(p,description); setPrompt("");
+  });
+  const sendPrompt = () => act(async () => {
+    if (fixtureProject) throw new Error("This is a fixed Demo Mode fixture. Create a new project in Live AI mode for custom changes.");
+    if (studio.project) { await studio.start(studio.project,prompt); setPrompt(""); setFeedback(""); }
+  });
+  const logout = () => act(async () => {
+    await studio.api("/auth/logout",dto.ok,"POST"); setIntent("welcome"); setNotice(""); setSession(null);
+  });
+  const activeRun = !!studio.runId && (!studio.run || !["completed","failed","cancelled"].includes(studio.run.status));
+  const decide = (approved: boolean, revise: boolean) => act(async () => {
+    const status = await studio.command("plan-approval",{approved,revise,feedback: feedback.trim() || null, edited_plan:null, expected_plan_hash:studio.run?.plan_hash});
+    showToast("Plan decision " + status); setFeedback("");
+  });
+  const loginRequired = !session && (view === "projects" || view === "new-project");
+  const authForm = <section className="page new-project-page"><div className="new-project-inner">
+    <h1>{register ? "Create an account" : "Sign in"}</h1>
+    <form className="new-project-form" onSubmit={e => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const fields = new FormData(form);
+      const credentials = { email: String(fields.get("email")).trim(), password: String(fields.get("password")) };
+      void act(async () => {
+        if (register) {
+          await studio.api("/auth/register",dto.user,"POST",credentials);
+          form.reset(); setRegister(false); setNotice("Account created. Sign in to continue."); return;
+        }
+        const next = await studio.api("/auth/login",dto.session,"POST",credentials);
+        form.reset(); setIntent(view); setNotice(""); setSession(next);
+      });
+    }}>
+      <label className="project-name-field">Email<input name="email" type="email" autoComplete="email" required maxLength={255}/></label>
+      <label className="project-name-field">Password<input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 8 : 1} maxLength={128} required/></label>
+      <button className="primary-button">{register ? "Register" : "Sign in"}</button>
+      <button type="button" className="secondary-button" onClick={() => setRegister(!register)}>{register ? "Use an existing account" : "Create an account"}</button>
+    </form></div></section>;
+  const workspaceControls = <div className="new-project-form workspace-select">
+    {!!studio.workspaces.data?.length && <label className="project-name-field">Workspace<select value={wsId} onChange={e => setWorkspaceId(e.target.value)}>
+      {studio.workspaces.data.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
+    <form className="create-project-controls" onSubmit={e => { e.preventDefault(); void act(async () => {
+      const ws = await studio.api("/workspaces",dto.workspace,"POST",{name:workspaceName.trim()});
+      await studio.workspaces.refetch(); setWorkspaceId(ws.id); setWorkspaceName("");
+    }); }}>
+      <label className="project-name-field">New workspace<input required maxLength={150} value={workspaceName} onChange={e => setWorkspaceName(e.target.value)} /></label>
+      <button className="toolbar-button" disabled={!workspaceName.trim()}>Create workspace</button>
+    </form></div>;
   const hasProjectWorkspace = view === "workspace" || view === "preview";
 
   const changeFontScale = (direction: "up" | "down" | "reset") => {
@@ -399,24 +360,7 @@ export default function WebxApp() {
     setIsDownloading(true);
     try {
       const slug = slugifyProjectName(projectName);
-      const generatedAt = new Date().toISOString();
-      const exportFiles = [
-        {
-          path: `${slug}/EXPORT-NOTES.md`,
-          content: `# ${projectName}\n\n${activeProjectDescription || "Generated Site Studio project export."}\n\n## Included in this export\n- Project summary\n- Editable source snapshot from the Site Studio workspace\n\n## Notes\n- This export is generated from the current workspace state in this preview session.\n- AI generation, publishing, and backend project storage are not connected in this repository build.\n`,
-        },
-        {
-          path: `${slug}/project.json`,
-          content: JSON.stringify({
-            name: projectName,
-            description: activeProjectDescription,
-            generatedAt,
-            source: "site-studio-preview-export",
-          }, null, 2) + "\n",
-        },
-        ...Object.entries(files).map(([path, content]) => ({ path: `${slug}/${path}`, content })),
-      ];
-
+      const exportFiles = Object.entries(files).map(([path, content]) => ({ path: slug + "/" + path, content }));
       const blob = createZipBlob(exportFiles);
       downloadBlob(blob, `${slug}.zip`);
       showToast("Project ZIP downloaded.");
@@ -503,7 +447,7 @@ export default function WebxApp() {
           </button>
           <div className="team-switcher" aria-label="Workspace">
             <span className="team-avatar" aria-hidden="true">W</span>
-            <span className="team-name">Personal workspace</span>
+            <span className="team-name">{studio.workspaces.data?.find(w => w.id === (hasProjectWorkspace ? studio.project?.workspace_id : wsId))?.name ?? "Workspace"}</span>
           </div>
         </div>
       </aside>
@@ -531,7 +475,7 @@ export default function WebxApp() {
         {view === "workspace" && (
           <>
             <ChevronRight size={14} aria-hidden="true" />
-            <span>app</span>
+            <span>Files</span>
             <ChevronRight size={14} aria-hidden="true" />
             <strong>{activeFile.split("/").pop()}</strong>
           </>
@@ -539,14 +483,14 @@ export default function WebxApp() {
         {view === "preview" && (
           <>
             <ChevronRight size={14} aria-hidden="true" />
-            <strong>Sample preview</strong>
+            <strong>Preview</strong>
           </>
         )}
       </div>
       <div className="topbar-actions">
         <span className={`status-pill ${view === "preview" ? "status-pill-live" : ""}`}>
           <span className={`status-dot ${view === "preview" ? "live" : ""}`} aria-hidden="true" />
-          {view === "preview" ? "Static sample" : "Workspace"}
+          {view === "preview" ? studio.preview?.status ?? "Preview" : "Workspace"}
         </span>
 
         <button
@@ -579,7 +523,7 @@ export default function WebxApp() {
           type="button"
           className="toolbar-button"
           onClick={downloadProject}
-          disabled={isDownloading}
+          disabled={isDownloading || !Object.keys(files).length}
           aria-label="Download project ZIP"
           title="Download project ZIP"
         >
@@ -621,33 +565,37 @@ export default function WebxApp() {
         </div>
       </div>
 
+      {workspaceControls}
+      {initialProject && <button className="toolbar-button" onClick={() => openProject(initialProject)}>Open linked project</button>}
       <div className="section-row">
         <h2 className="section-title">Recent projects</h2>
+        <label><input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /> Show archived</label>
         <span className="section-meta">{filteredProjects.length} projects</span>
       </div>
       <div className="project-grid">
         {filteredProjects.map((project) => {
-          const Icon = project.icon;
+          const Icon = Layers;
           return (
-            <button
-              type="button"
-              className="project-card"
-              key={project.name}
-              onClick={() => openProject(project.name, project.description)}
-            >
+            <article className="project-card" key={project.id}>
+            <button type="button" className="project-card-main" onClick={() => openProject(project.id)} aria-label={`${project.status === "archived" ? "Reopen" : "Open"} ${project.name}`}>
               <span className="project-card-top">
                 <span className="project-icon"><Icon size={16} aria-hidden="true" /></span>
                 <span className="project-card-open" aria-hidden="true">
-                  Open <ChevronRight size={14} />
+                  {project.status === "archived" ? "Reopen" : "Open"} <ChevronRight size={14} />
                 </span>
               </span>
               <strong className="project-card-title">{project.name}</strong>
               <span className="project-card-description">{project.description}</span>
               <span className="project-card-meta">
-                <span><GitBranch size={13} aria-hidden="true" /> {project.branch}</span>
-                <span>Updated {project.updated}</span>
+                <span><GitBranch size={13} aria-hidden="true" /> {project.status}</span>
+                <span>Updated {new Date(project.updated_at).toLocaleDateString()}</span>
               </span>
             </button>
+            <button type="button" className="toolbar-button project-archive" disabled={busy || project.status === "archived"}
+              aria-label={`Delete project ${project.name}`}
+              title={project.status === "archived" ? "Already archived. Permanent deletion is unavailable; source and application databases are kept." : "Archive this project; permanent deletion is unavailable."}
+              onClick={() => deleteProject(project)}>Delete project</button>
+            </article>
           );
         })}
         {filteredProjects.length === 0 && <div className="empty-search">No projects match “{search}”.</div>}
@@ -665,7 +613,7 @@ export default function WebxApp() {
         <p className="welcome-eyebrow">The website workbench</p>
         <h1>From a brief<br className="welcome-break" /> to a website<span aria-hidden="true">.</span></h1>
         <p className="welcome-description">
-          Describe the site you want to make, work directly in the code, and check the result in a browser preview.
+          Describe the site you want to make, review generated code, and check the result in a browser preview.
         </p>
         <div className="welcome-actions">
           <button
@@ -714,7 +662,7 @@ export default function WebxApp() {
       </figure>
       <ol className="welcome-proof" aria-label="Project workflow">
         <li className="proof-item"><span className="proof-mark" aria-hidden="true">01</span><div><h2>Brief</h2><p>Describe the pages you need and who they’re for.</p></div></li>
-        <li className="proof-item"><span className="proof-mark" aria-hidden="true">02</span><div><h2>Code</h2><p>Open the editor to inspect and revise the source.</p></div></li>
+        <li className="proof-item"><span className="proof-mark" aria-hidden="true">02</span><div><h2>Code</h2><p>Open the editor to inspect the generated source.</p></div></li>
         <li className="proof-item"><span className="proof-mark" aria-hidden="true">03</span><div><h2>Preview</h2><p>See how a site looks at desktop and mobile widths.</p></div></li>
       </ol>
       <div className="studio-marquee" aria-hidden="true">
@@ -733,6 +681,11 @@ export default function WebxApp() {
         <p className="page-kicker">New project</p>
          <h1>Write a project brief</h1>
          <p className="page-lead">Name your site and describe the pages or features it needs.</p>
+        {workspaceControls}
+        <label className="project-name-field">Generation mode<select value={demoMode ? "demo" : "live"} onChange={e => {setDemoMode(e.target.value === "demo"); if (e.target.value === "demo") setProjectTitle("QuickNotes — Demo fixture");}}>
+          <option value="live">Live AI generation</option><option value="demo">Demo Mode — QuickNotes fixture (no inference)</option>
+        </select></label>
+        {demoMode && <p role="status">Demo Mode uses fixed, inspectable QuickNotes files. Plan and revision approval are still required. Build and Daytona preview run for real. PostgreSQL-ready source; preview uses isolated SQLite.</p>}
         <form
           className="new-project-form"
           onSubmit={(event) => {
@@ -743,7 +696,7 @@ export default function WebxApp() {
           <label className="project-name-field">
             <span>Project name</span>
             <input
-              value={projectTitle}
+              value={projectTitle} readOnly={demoMode}
               onChange={(event) => setProjectTitle(event.target.value)}
               placeholder="Neighborhood art studio"
               maxLength={60}
@@ -754,17 +707,17 @@ export default function WebxApp() {
             <span>Description</span>
             <textarea
               className="project-description"
-              value={prompt}
+              value={demoMode ? "QuickNotes deterministic fixture: add, edit and delete notes. No AI inference." : prompt} readOnly={demoMode}
               onChange={(event) => setPrompt(event.target.value)}
               placeholder="A simple site for a neighborhood art studio. It should show upcoming classes, recent work, and a way to get in touch."
               aria-label="Project description"
               required
-              minLength={10}
+              minLength={10} maxLength={1000}
             />
           </label>
           <div className="create-project-controls">
-            <p className="form-note">This creates a local project in this preview. AI and publishing are not connected yet.</p>
-            <button className="primary-button" type="submit">
+            <p className="form-note">{demoMode ? "Create a labelled fixture project through the normal approval pipeline." : "Create the project and submit its brief for planning."}</p>
+            <button className="primary-button" type="submit" disabled={!wsId}>
               Create project <ArrowRight size={16} />
             </button>
           </div>
@@ -775,7 +728,7 @@ export default function WebxApp() {
   const renderFileButton = (path: string) => (
     <button type="button" key={path} className={`tree-row file-row ${activeFile === path ? "selected" : ""}`}
       aria-current={activeFile === path ? "true" : undefined} onClick={() => setActiveFile(path)}>
-      <FileCode2 size={14} aria-hidden="true" /> {path.split("/").pop()}
+      <FileCode2 size={14} aria-hidden="true" /> {path}
     </button>
   );
 
@@ -790,20 +743,9 @@ export default function WebxApp() {
         {projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}
       </div>
       <div className="tree-branch">
-        <details open>
-          <summary className="tree-row folder-row">app</summary>
-          <div className="tree-branch nested">
-            <details open>
-              <summary className="tree-row folder-row">(marketing)</summary>
-              {renderFileButton("app/(marketing)/layout.tsx")}
-              {renderFileButton("app/(marketing)/page.tsx")}
-            </details>
-            {renderFileButton("app/globals.css")}
-          </div>
-        </details>
-        {Object.keys(files).filter((path) => !path.includes("/")).map(renderFileButton)}
+        {Object.keys(files).map(renderFileButton)}
       </div>
-      <div className="explorer-footer"><GitBranch size={13} aria-hidden="true" /> main <span className="footer-meta">Session only</span></div>
+      <div className="explorer-footer">{studio.reviewing ? "Candidate files" : "Saved revision"}</div>
     </aside>
   );
 
@@ -814,14 +756,14 @@ export default function WebxApp() {
         <div className="editor-tab-spacer" />
       </div>
       <div className="monaco-wrap">
-        <Editor
+        {activeFile ? <Editor
           height="100%"
-          path={`${encodeURIComponent(projectName)}/${activeFile}`}
-          language={activeFile.endsWith(".css") ? "css" : activeFile.endsWith(".json") ? "json" : activeFile.endsWith(".md") ? "markdown" : "typescript"}
+          path={`${studio.project?.id}/${activeFile}`}
           theme={dark ? "vs-dark" : "light"}
           value={code}
-          onChange={(value) => setCode(value || "")}
+
           options={{
+            readOnly: true,
             minimap: { enabled: false },
             fontSize: 13 * fontScale / 100,
             lineHeight: 22 * fontScale / 100,
@@ -834,24 +776,24 @@ export default function WebxApp() {
             renderLineHighlight: "line",
             overviewRulerBorder: false,
           }}
-        />
+        /> : <p className="editor-loading">No source files available yet.</p>}
       </div>
       <div className="terminal-panel">
         <div className="terminal-tabs">
           {["Terminal", "Output", "Problems"].map((tab) => (
             <button type="button" className={terminalTab === tab ? "selected" : ""} key={tab} onClick={() => setTerminalTab(tab)}>
-              {tab}{tab === "Problems" && <span className="problem-count">0</span>}
+              {tab}
             </button>
           ))}
           <div className="terminal-tabs-spacer" />
         </div>
         <div className="terminal-output">
           {terminalTab === "Terminal" && <div className="terminal-muted">Terminal commands are not connected in this preview.</div>}
-          {terminalTab === "Output" && <div className="terminal-muted">Build output will appear here when a runtime is connected.</div>}
-          {terminalTab === "Problems" && <div className="terminal-muted">No problems detected in this preview.</div>}
+          {terminalTab === "Output" && <div className="terminal-muted">{studio.events.at(-1) ?? "Waiting for agent output."}</div>}
+          {terminalTab === "Problems" && <div className="terminal-muted">{actionError || "No diagnostics available."}</div>}
         </div>
       </div>
-      <div className="code-statusbar"><span>Ln 15, Col 13</span><span>TypeScript</span><span>UTF-8</span></div>
+      <div className="code-statusbar"><span>{activeFile}</span><span>UTF-8</span></div>
     </section>
   );
 
@@ -859,33 +801,35 @@ export default function WebxApp() {
     <aside className="chat-panel">
       <div className="subpanel-heading chat-heading">
         <span><Bot size={14} aria-hidden="true" /> Assistant</span>
-        <span className="panel-note">Not connected</span>
+        <span className="panel-note">{studio.run?.status.replaceAll("_"," ") ?? "Workspace"}</span>
       </div>
       <div className="chat-history">
-        <div className="chat-message user-message">
-          <p>{activeProjectDescription || "Describe what you'd like to work on."}</p>
-        </div>
-        <div className="chat-message assistant-message">
-          <span className="message-avatar" aria-hidden="true"><Bot size={14} /></span>
-          <p>AI is not connected in this preview. Your brief is saved for this session, and you can keep editing the code.</p>
-        </div>
-        <section className="agent-execution" aria-label="Build steps">
-          <div className="agent-execution-heading">
-            <span><Activity size={13} aria-hidden="true" /> A typical build</span>
-          </div>
-          <div className="agent-activity-list">
-            <div className="agent-activity-row"><span className="agent-activity-state">1</span><div><strong>Plan</strong><small>Map the pages and content</small></div></div>
-            <div className="agent-activity-row"><span className="agent-activity-state">2</span><div><strong>Design</strong><small>Set type, spacing, and color</small></div></div>
-            <div className="agent-activity-row"><span className="agent-activity-state">3</span><div><strong>Build</strong><small>Write the page and components</small></div></div>
-            <div className="agent-activity-row"><span className="agent-activity-state">4</span><div><strong>Review</strong><small>Check details and edge cases</small></div></div>
-          </div>
-        </section>
+        {fixtureProject && <p role="status">Demo Mode — deterministic QuickNotes fixture. No AI inference. Build and Daytona results are real. Preview uses isolated SQLite.</p>}
+        <p>{studio.project?.description}</p>
+        {studio.run && <section className="agent-execution"><h3>{studio.run.phase?.replaceAll("_"," ") ?? studio.run.status}</h3>
+          {!studio.run.agent_available && <p>Agent progress is temporarily unavailable.</p>}
+          {studio.events.map((message,i) => <p key={i}>{message}</p>)}
+          {studio.run.cancellation && <p>Cancellation {studio.run.cancellation.delivery} ? Cleanup {studio.run.cancellation.cleanup_status}</p>}
+        </section>}
+        {(studio.dispatchFailed || (activeRun && studio.run && !studio.run.agent_available)) &&
+          <button className="toolbar-button" onClick={() => act(studio.resume)}>Retry dispatch</button>}
+        {studio.run?.phase === "awaiting_plan" && studio.run.plan && studio.run.plan_hash && studio.run.status === "running" &&
+          <section className="agent-execution"><h3>{studio.run.plan.title}</h3><p>{studio.run.plan.summary}</p>
+            <details><summary>Architecture plan</summary><pre>{JSON.stringify(studio.run.plan,null,2)}</pre></details>
+            <label className="project-name-field">Plan feedback<textarea value={feedback} maxLength={2000} onChange={e => setFeedback(e.target.value)}/></label>
+            <button className="toolbar-button" onClick={() => decide(true,false)}>Approve plan</button>
+            <button className="toolbar-button" disabled={fixtureProject || !feedback.trim()} title={fixtureProject ? "Demo fixture content is fixed. Create a live project for custom requirements." : undefined} onClick={() => decide(false,true)}>Request revision</button>
+            <button className="toolbar-button" onClick={() => decide(false,false)}>Reject plan</button></section>}
+        {studio.reviewing && studio.candidate && <section className="agent-execution"><h3>Review candidate</h3>
+          <p>{studio.candidate.files.length} files ? {studio.candidate.source_hash.slice(0,12)}</p>
+          <button className="primary-button" onClick={() => act(studio.approve)}>Approve this revision</button></section>}
+        {activeRun && <button className="toolbar-button" onClick={() => act(async () => {showToast("Cancellation " + await studio.command("cancel"));})}>Cancel run</button>}
       </div>
       <div className="chat-composer">
         <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe a change" aria-label="Message WebX Studio" />
         <div className="composer-actions">
-          <span className="composer-hint">AI not connected</span>
-          <button type="button" className="composer-send" aria-label="Send message" onClick={sendPrompt}><Send size={14} /></button>
+          <span className="composer-hint">{activeRun ? "Run in progress" : "Describe the next change"}</span>
+          <button type="button" className="composer-send" aria-label="Send message" disabled={activeRun || prompt.trim().length < 10} onClick={sendPrompt}><Send size={14} /></button>
         </div>
       </div>
     </aside>
@@ -905,26 +849,10 @@ export default function WebxApp() {
       {!previewMaximized && (
         <aside className="preview-assistant">
           <div className="subpanel-heading"><span><Bot size={14} aria-hidden="true" /> Notes</span></div>
-          <div className="preview-chat-message">
-            <span className="message-avatar" aria-hidden="true"><Bot size={14} /></span>
-            <p>This is a sample preview. It isn&apos;t connected to your code or an AI provider.</p>
-          </div>
-          <div className="preview-chat-message">
-            <span className="message-avatar" aria-hidden="true"><Bot size={14} /></span>
-            <p>Use Code to return to the editor. Your project brief stays in the workspace.</p>
-          </div>
-          <div className="task-checklist">
-            <span><Check size={13} aria-hidden="true" /> Sample landing page</span>
-            <span><Check size={13} aria-hidden="true" /> Desktop and mobile views</span>
-            <span className="current-task"><Activity size={13} aria-hidden="true" /> Live runtime not connected</span>
-          </div>
-          <div className="chat-composer preview-composer">
-            <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe a change" aria-label="Message WebX Studio" />
-            <div className="composer-actions">
-              <span className="composer-hint">AI not connected</span>
-              <button type="button" className="composer-send" aria-label="Send message" onClick={sendPrompt}><Send size={14} /></button>
-            </div>
-          </div>
+          <div className="preview-chat-message"><p>{studio.previewAllowed ? "Preview this exact revision." : "Preview becomes available when a candidate is ready."}</p></div>
+          {studio.previewAllowed && <div className="task-checklist">
+            <button className="toolbar-button" onClick={() => act(async () => {showToast("Preview start " + await studio.command("preview/start",{candidate_id:studio.run!.candidate_id,source_hash:studio.run!.source_hash}));})}>Start preview</button>
+            <button className="toolbar-button" onClick={() => act(async () => {showToast("Preview stop " + await studio.command("preview/stop"));})}>Stop preview</button></div>}
         </aside>
       )}
       <section className="live-preview">
@@ -953,54 +881,12 @@ export default function WebxApp() {
           </button>
         </div>
         <div className="browser-toolbar">
-          <div className="address-bar"><span>Static sample · No runtime</span><ExternalLink size={13} aria-hidden="true" /></div>
+          <div className="address-bar"><span>{studio.url ? (fixtureProject ? "Daytona live preview · Demo fixture" : "Daytona live preview") : "No live preview"}</span>{studio.url && <a href={studio.url} target="_blank" rel="noopener noreferrer" aria-label="Open live preview"><ExternalLink size={13}/></a>}</div>
           <span className="preview-size-note">{previewDevice === "mobile" ? "Mobile viewport" : "Desktop viewport"}</span>
         </div>
         <div className="preview-viewport" data-device={previewDevice}>
           <div className={`preview-frame ${previewDevice}`}>
-            <div className={`mock-site ${previewDevice}`}>
-              <div className="mock-site-nav">
-                <div className="mock-site-logo"><span className="mock-logo-mark" aria-hidden="true">C</span> Commonplace</div>
-                <div className="mock-site-links"><span>Product</span><span>Pricing</span><span>Notes</span></div>
-                <div className="mock-site-auth"><span className="mock-link">Sign in</span><span className="mock-cta">Get started</span></div>
-              </div>
-              <div className="mock-hero">
-                <div className="mock-hero-copy">
-                  <p className="mock-kicker">For small product teams</p>
-                  <h1>A calmer place to run the work.</h1>
-                  <p className="mock-lead">Keep plans, decisions, and the people behind them in one place. Less catching up, more making.</p>
-                  <div className="mock-hero-actions"><span className="mock-primary">Try it free <ArrowRight size={13} aria-hidden="true" /></span><span className="mock-secondary"><Play size={12} aria-hidden="true" /> See how it works</span></div>
-                </div>
-                <div className="mock-dashboard">
-                  <div className="mock-dashboard-sidebar">
-                    <span className="mock-side-item active">Projects</span>
-                    <span className="mock-side-item">Team</span>
-                    <span className="mock-side-item">Notes</span>
-                    <span className="mock-side-item">Archive</span>
-                  </div>
-                  <div className="mock-dashboard-content">
-                    <div className="mock-content-head">
-                      <strong>Studio refresh</strong>
-                      <span>Week 18</span>
-                    </div>
-                    <div className="mock-list">
-                      <div className="mock-list-row"><span className="mock-check done" /><span>Write launch page</span><span className="mock-tag">Done</span></div>
-                      <div className="mock-list-row"><span className="mock-check" /><span>Review pricing copy</span><span className="mock-tag muted">Today</span></div>
-                      <div className="mock-list-row"><span className="mock-check" /><span>Collect feedback</span><span className="mock-tag muted">Thu</span></div>
-                    </div>
-                    <div className="mock-chart-card">
-                      <div className="mock-chart-label">Work finished</div>
-                      <div className="mock-chart"><i /><i /><i /><i /><i /><i /><i /></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div className="mock-features">
-                <div><strong>Keep the thread</strong><span>Decisions stay next to the work they belong to.</span></div>
-                <div><strong>Make room to focus</strong><span>Fewer check-ins, clearer next steps.</span></div>
-                <div><strong>See what&apos;s moving</strong><span>A plain view of progress, without the noise.</span></div>
-              </div>
-            </div>
+            {studio.url ? <iframe title="Generated project preview" src={studio.url} sandbox="allow-scripts allow-forms allow-same-origin" referrerPolicy="no-referrer" /> : <p className="editor-loading">No live preview available.</p>}
           </div>
         </div>
       </section>
@@ -1037,18 +923,19 @@ export default function WebxApp() {
 
   return (
     <>
-    <div inert={mobileSidebarOpen}>
+    <div inert={mobileSidebarOpen || busy}>
     <SiteHeader
       items={siteLinks}
       page={sitePage === "home" && view !== "welcome" ? null : sitePage}
       dark={dark}
       onThemeChange={toggleTheme}
        onNavigate={(page) => { setSitePage(page); setView("welcome"); }}
-       onAuth={() => showToast("Authentication isn't connected in this preview.")}
+       onAuth={mode => {setRegister(mode === "signin"); setSitePage("home"); setView("projects");}}
+       authenticatedActions={session ? <button className="site-login" type="button" onClick={logout}>Log out</button> : undefined}
        accessibilityActions={accessibilityActions}
      />
     </div>
-    <div className={`studio-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${hasProjectWorkspace ? "workspace-active" : ""}`}>
+    <div inert={busy} aria-busy={busy} className={`studio-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${hasProjectWorkspace ? "workspace-active" : ""}`}>
       {renderSidebar()}
       <main id="main-content" className="main-content" tabIndex={-1} inert={mobileSidebarOpen}>
         {!hasProjectWorkspace && <div className="mobile-workspace-nav">
@@ -1058,7 +945,10 @@ export default function WebxApp() {
           </button>
           <span>Workspace navigation</span>
         </div>}
-        {sitePage === "home" ? <>
+        {notice && <p role="status">{notice}</p>}
+        {(actionError || studio.error) && <div className="resource-panel" role="alert">{actionError || (studio.error instanceof Error ? studio.error.message : "Workspace unavailable.")}
+          <button type="button" className="toolbar-button" onClick={() => {setActionError(""); void studio.refresh();}}>Refresh</button></div>}
+        {sitePage === "home" && loginRequired ? authForm : sitePage === "home" ? <>
         {view === "settings" && <section className="site-resource">
           <h1>Settings</h1>
           <article className="resource-panel resource-panel-wide">
@@ -1078,11 +968,8 @@ export default function WebxApp() {
           </article>
           <article className="resource-panel resource-panel-wide">
             <h2>Account</h2>
-            <p>Authentication is not connected in this preview. Log out becomes available when a real session provider is integrated.</p>
-            <button className="toolbar-button destructive-action" type="button" disabled aria-disabled="true"
-              aria-label="Log out unavailable while authentication is disconnected" title="Authentication is not connected">
-              <LogOut size={14} aria-hidden="true" /> Log out
-            </button>
+            <p>{session?.user.email ?? "Sign in to manage projects."}</p>
+            <button className="toolbar-button" onClick={session ? logout : () => setView("projects")}><LogOut size={14}/> {session ? "Log out" : "Sign in"}</button>
           </article>
         </section>}
         {view === "welcome" && renderWelcome()}
@@ -1106,18 +993,18 @@ export default function WebxApp() {
             </article>
             <article className="resource-panel resource-panel-wide">
               <h2>Edit and preview</h2>
-              <p>Open a project to explore its files and edit the sample code. Use Files to show the project files when you need them, and Preview to check desktop and mobile layouts.</p>
+              <p>Open a project to inspect its files and request changes. Use Files to show the project files when you need them, and Preview to check desktop and mobile layouts.</p>
             </article>
             <article className="resource-panel">
               <h2>Preview limitations</h2>
-              <p>AI generation, authentication, and publishing are not connected. Projects and edits are held in memory and reset when you reload.</p>
+              <p>Start a preview when a candidate is ready. Approve its exact files to save a revision.</p>
             </article>
           </>}
           {sitePage === "support" && <>
             <p className="resource-intro">Need help getting started? Visit <a href="#documentation">Documentation</a> for a walkthrough of the workspace.</p>
             <article className="resource-panel resource-panel-wide">
               <h2>Before you reload</h2>
-              <p>This is a frontend preview. Copy any edits you want to keep before closing or refreshing the page.</p>
+              <p>After reloading, sign in again to reopen your saved projects.</p>
             </article>
             <article className="resource-panel">
               <h2>Contact support</h2>

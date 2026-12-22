@@ -64,6 +64,7 @@ from app.b06_service import (
     list_projects as load_projects,
     get_project as b06_get_project,
     reopen_project as b06_reopen_project,
+    archive_project as b06_archive_project,
     update_project as b06_update_project,
 )
 from app.i03_service import commit_revision as i03_commit_revision
@@ -732,6 +733,14 @@ def reopen_project_route(
 ) -> ReopenProjectResponse:
     try:
         return b06_reopen_project(user_id, project_id, _runtime_dsn())
+    except psycopg.Error as exc:
+        raise _write_failure(exc) from None
+
+
+@app.post("/projects/{project_id}/archive", response_model=ReopenProjectResponse)
+def archive_project_route(project_id: str, user_id: str = Depends(get_current_user)) -> ReopenProjectResponse:
+    try:
+        return b06_archive_project(user_id, project_id, _runtime_dsn())
     except psycopg.Error as exc:
         raise _write_failure(exc) from None
 

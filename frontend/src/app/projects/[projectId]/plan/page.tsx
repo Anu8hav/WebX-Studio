@@ -1,7 +1,10 @@
 import WebxApp from "@/components/webx/WebxApp";
+import { Suspense } from "react";
 
-// WebX migration: the route contract is preserved while the legacy PlanScreen is
-// temporarily disconnected. The WebX flow is state-driven and does not use this URL yet.
-export default function PlanPage() {
-  return <WebxApp />;
+async function Project({ params }: { params: Promise<{ projectId: string }> }) {
+  return <WebxApp initialProject={(await params).projectId} />;
+}
+
+export default function ProjectPage(props: { params: Promise<{ projectId: string }> }) {
+  return <Suspense fallback={<p>Loading project…</p>}><Project {...props} /></Suspense>;
 }

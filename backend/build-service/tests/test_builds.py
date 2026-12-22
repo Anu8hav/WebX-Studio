@@ -8,34 +8,14 @@ import json
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.preview import PreviewManager
-
-
-class FakePreviewManager:
-    def __init__(self) -> None:
-        self.started = []
-        self.stopped = []
-
-    def start(self, run_id, files, sandbox_id=None):
-        self.started.append((run_id, files, sandbox_id))
-        return {"status": "running", "sandbox_id": "sbx-1", "port": 5173, "expires_at": "later"}
-
-    def status(self, run_id):
-        return {"status": "running", "sandbox_id": "sbx-1", "port": 5173, "expires_at": "later"}
-
-    def signed_url(self, run_id):
-        return "https://preview.example.test/signed"
-
-    def stop(self, run_id):
-        self.stopped.append(run_id)
 
 
 def _app():
-    return create_app(preview_manager=FakePreviewManager())
+    return create_app()
 
 
 def _headers():
-    return {"X-Internal-Service-Key": "test-build-key-123"}
+    return {"X-Internal-Service-Key": "test-build-key-123", "Idempotency-Key": "build-test-key"}
 
 
 def _source_hash(files):
@@ -57,7 +37,7 @@ class TestBuilds:
         monkeypatch.setattr(
             main_module,
             "verify_frontend_build",
-            lambda files: {
+            lambda files, **kwargs: {
                 "profile": "daytona_frontend_build",
                 "passed": True,
                 "failure_category": None,
@@ -99,7 +79,7 @@ class TestBuilds:
         monkeypatch.setattr(
             main_module,
             "verify_frontend_build",
-            lambda files: {
+            lambda files, **kwargs: {
                 "profile": "daytona_frontend_build",
                 "passed": False,
                 "failure_category": "build_failure",
@@ -132,7 +112,7 @@ class TestBuilds:
         monkeypatch.setattr(
             main_module,
             "verify_frontend_build",
-            lambda files: {
+            lambda files, **kwargs: {
                 "profile": "daytona_frontend_build",
                 "passed": False,
                 "failure_category": "infrastructure_failure",

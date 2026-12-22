@@ -21,7 +21,7 @@ from app.policy import (
     validate_dependency_manifest,
     validate_sandbox_manifest,
 )
-from app.sandbox import sandbox_session
+from app.sandbox import PROJECT_ROOT, OperationDeadline, sandbox_session
 
 # Registry/network failures are not attributable to generated source. They must
 # stop the run as infrastructure failures instead of consuming a code repair.
@@ -35,6 +35,7 @@ _INFRA_INSTALL_ERROR = re.compile(
 
 def verify_frontend_build(
     files: list[dict[str, str]],
+    session_factory=None,
 ) -> dict[str, Any]:
     """Verify generated frontend and backend files inside one Daytona sandbox."""
 
@@ -128,12 +129,11 @@ def verify_frontend_build(
     # backend in the same disposable sandbox. Generated code never runs on the
     # orchestration host.
     try:
-        with sandbox_session() as runner:
+        with (session_factory or sandbox_session)() as runner:
             runner.upload_project(files)
 
-            work_dir = runner.sandbox.get_work_dir().rstrip("/")
-            frontend = f"{work_dir}/site-studio/frontend"
-            backend = f"{work_dir}/site-studio/backend"
+            frontend = f"{PROJECT_ROOT}/frontend"
+            backend = f"{PROJECT_ROOT}/backend"
 
             install = execute_step(
                 runner,
@@ -206,12 +206,14 @@ def verify_frontend_build(
                         )
                         if tests is not None and not tests.passed:
                             set_failure("test_failure")
-    except Exception as exc:
+    except OperationDeadline:
+        raise
+    except Exception:
         set_failure("infrastructure_failure")
         add_check(
             "runtime_infrastructure",
             False,
-            f"{type(exc).__name__}: {exc}",
+            "Daytona runtime verification could not finish.",
         )
 
     passed = (

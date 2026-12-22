@@ -35,3 +35,14 @@ design-refernces.zip
 
 # macOS metadata
 .DS_Store
+
+# Private deployment artifacts and runtime state
+deploy/.artifacts/
+state/
+checkpoints/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.dump
+*.backup

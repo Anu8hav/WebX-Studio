@@ -13,8 +13,9 @@ and is not a dependency of this package.
 
 - `GET /health` — public liveness (no credentials, no secrets).
 - `GET /ready` — public readiness (no DB dependency; no credentials).
-- `POST /builds` — internal-auth; validate source, run static + Daytona runtime
-  verification, classify failures, return a `BuildResult`.
+- `POST /builds` — accept a keyed build request and verify its source in Daytona.
+- `GET /builds/operations/{operation_id}` and `POST /builds/operations/{operation_id}/cancel`
+  — inspect status, cancel execution, and confirm sandbox cleanup.
 - `POST /preview/start`, `GET /preview/status`, `GET /preview/url`,
   `POST /preview/stop` — internal-auth; disposable preview sandbox lifecycle
   with signed Daytona preview URLs.
@@ -27,8 +28,9 @@ public and never require authentication or expose secrets.
 Adapted from reference Daytona commit `9f281cb` to the Daytona SDK 2.x `v0`
 API (`Daytona().v0.create()`, `from daytona.v0 import SessionExecuteRequest`):
 
-- `app/sandbox.py` — `DaytonaSandbox` + `sandbox_session()` (create/upload/exec/cleanup).
-- `app/preview.py` — `PreviewManager` (start/status/stop/signed URL, bounded TTL).
+- `app/sandbox.py` — Daytona sandbox creation, upload, execution and verified deletion.
+- `app/operations.py` and `app/lifecycle.py` — durable operation state, deadlines, cancellation and recovery.
+- `app/preview.py` — sandbox preview launch and short-lived signed URLs.
 - `app/runtime_verification.py` — `verify_frontend_build()` (policy → install → build → import → tests).
 - `app/policy.py` — path + dependency-manifest validation.
 - Concrete reason for adaptation: the reference targets a pre-2.0 SDK whose
@@ -43,12 +45,16 @@ Never imported: the obsolete orchestration graph or prototype frontend.
 - Generated code executes only inside Daytona; never on the orchestration host.
 - No platform credentials or `.env` contents are uploaded to a sandbox.
 - Daytona API keys are never exposed in responses or persisted.
-- Signed preview tokens are not persisted.
+- Preview sandboxes are private. Signed preview links use a dedicated HTTPS domain,
+  carry a port-scoped capability, and return with `Cache-Control: no-store`.
+- Keep platform cookies, credentials, and trusted origins outside the preview domain.
+  Exclude URL response bodies from gateway logging and tracing.
 - Sandbox permissions/network are controlled by the Daytona account; success
   never bypasses policy/compliance checks.
 - Bounded request size, file count, per-file size, safe relative paths, no
   duplicates, source-hash binding, execution timeout and concurrent-build limit.
-- Disposable verification sandboxes are deleted on success and failure.
+- Daytona sandbox names are recorded before creation. Cleanup confirms deletion,
+  retries failures in the background, and uses provider-side expiry as a backstop.
 
 ## Application database
 
@@ -136,19 +142,25 @@ Smoke checks:
 | `MAX_REQUEST_BYTES` | `1048576` | Max request body |
 | `MAX_BUILD_FILES` | `200` | Max source files |
 | `MAX_FILE_BYTES` | `1048576` | Max bytes per source file |
-| `BUILD_TIMEOUT_SECONDS` | `600` | Max sandbox command timeout |
+| `BUILD_TIMEOUT_SECONDS` | `600` | Whole build deadline, including queue and normal finalization. Also bounds preview startup. |
 | `MAX_CONCURRENT_BUILDS` | `4` | Concurrent build limit |
-| `PREVIEW_TTL_SECONDS` | `3600` | Signed preview URL / session TTL |
-| `PREVIEW_PORT` | `5173` | Vite port inside preview sandbox |
-| `BACKEND_PORT` | `8000` | FastAPI port inside preview sandbox |
-| `SITE_STUDIO_STATE_DIR` | `./state` | Local state directory |
+| `PREVIEW_TTL_SECONDS` | `3600` | Preview session lifetime. Individual signed links last up to 60 seconds. |
+| `DAYTONA_PREVIEW_DOMAIN` | `proxy.daytona.work` | Dedicated Daytona proxy DNS domain for preview host validation |
+| `SITE_STUDIO_STATE_DIR` | `./state` | Retained local volume for the service-owned SQLite operation ledger |
 | `DAYTONA_API_KEY` | (none) | Daytona SDK credential (runtime only, never in repo) |
+
+Run one service replica with one Uvicorn worker and retain its state directory
+across restarts. The service locks that directory for exclusive ownership.
+Use a Daytona account and default snapshot dedicated to generated workloads.
+Set the AI Build HTTP timeout above the Build deadline plus cleanup and response
+overhead. An explicit cleanup request waits up to six seconds per batch and
+reports unconfirmed cleanup while background retries continue.
 
 ## Docker
 
 ```powershell
 docker build -t webx-studio-build-service backend/build-service
-docker run -p 8002:8002 --env-file backend/build-service/.env webx-studio-build-service
+docker run -p 8002:8002 --env-file backend/build-service/.env -e SITE_STUDIO_STATE_DIR=/app/state -v webx-build-state:/app/state webx-studio-build-service
 ```
 
 `Dockerfile`, `.dockerignore` and `requirements.txt` are under `backend/build-service/`.
@@ -156,7 +168,17 @@ Root Docker Compose is intentionally not modified while other sessions are activ
 
 ## API contracts
 
-`POST /builds` accepts `BuildRequest` and returns `BuildResult`. Preview
-lifecycle endpoints accept/run on `run_id`. Signed preview URLs are valid for
-`PREVIEW_TTL_SECONDS` and are never persisted. See `app/main.py` for exact
-request/response shapes.
+`POST /builds` accepts `BuildRequest` and requires `Idempotency-Key`.
+The first complete request and completed replays return the original
+`BuildResult` with HTTP 200. An in-flight replay returns HTTP 202 and its
+`BuildOperation`. A changed request under the same key returns HTTP 409.
+Query the operation after an uncertain response. A terminated operation with
+no result returns HTTP 503 on POST replay and keeps its status on GET.
+
+`POST /preview/start` requires `Idempotency-Key`, `project_id`, `run_id`,
+`candidate_id`, `source_hash` and `files`. It validates the source hash before
+creating a sandbox. Replays of active starts return the same metadata and
+expiry. A new start cleans up the previous session before creating its
+replacement. A terminal key cannot restart a preview. Recovery uses the
+recorded binding and sandbox identity. Status, URL and stop use the existing
+`run_id` interface.

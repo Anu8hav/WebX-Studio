@@ -71,7 +71,7 @@ def create_run_for_delegation(*, user_id, project_id, prompt, settings, dsn=None
     if service not in {s.strip() for s in settings.delegation_authorized_services.split(",")}:
         deny()
     with (nullcontext(connection) if connection else runtime_session(user_id, dsn)) as conn:
-        project = conn.execute("SELECT workspace_id FROM workspace.projects WHERE id=%s AND status='active'",
+        project = conn.execute("SELECT workspace_id FROM workspace.projects WHERE id=%s AND status='active' FOR SHARE",
                                (project_id,)).fetchone()
         if project is None:
             raise HTTPException(404, "Project not found")

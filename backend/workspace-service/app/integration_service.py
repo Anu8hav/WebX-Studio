@@ -223,6 +223,10 @@ def run_view(actor, project, run_id):
 def enqueue(actor, project, run_id, key, kind, payload):
     route = f"POST {project}/{run_id}/{kind}"
     with runtime_session(actor) as conn:
+        if kind == "preview_start" and not conn.execute(
+            "SELECT id FROM workspace.projects WHERE id=%s AND status='active' FOR SHARE", (project,),
+        ).fetchone():
+            raise HTTPException(409, "Reopen the archived project before starting a preview.")
         run = load_run(conn, actor, project, run_id)
         scope, old = replay(conn, actor, route, key, payload)
         if old:

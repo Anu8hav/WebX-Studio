@@ -1,0 +1,53 @@
+# Separate VM configuration. Never apply this to the local tmpfs demo project.
+name: webx-azure
+services:
+  postgres:
+    image: postgres:16
+    env_file: ./.env.mvp.postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/db/migrations:/docker-entrypoint-initdb.d/migrations:ro
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d webx_mvp"]
+      interval: 3s
+      retries: 30
+    restart: unless-stopped
+  workspace:
+    build: ./backend/workspace-service
+    env_file: ./.env.mvp.workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+  ai:
+    build:
+      context: ${AI_CONTEXT:-../Temp_Push/AI_Web}
+      dockerfile: ${AI_DOCKERFILE:-../../Webx-Studio/deploy/ai.Dockerfile}
+    env_file: ./.env.mvp.ai
+    volumes: ["ai-state:/state"]
+    depends_on: [workspace, build]
+    restart: unless-stopped
+  build:
+    build: ./backend/build-service
+    env_file: ./.env.mvp.build
+    volumes: ["build-state:/state"]
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    environment:
+      WORKSPACE_PROXY_URL: http://workspace:8000
+    ports: ["127.0.0.1:13000:3000"]
+    depends_on: [workspace]
+    restart: unless-stopped
+volumes:
+  # External volumes must be explicitly selected/created after the remote data preflight.
+  postgres-data:
+    external: true
+    name: ${AZURE_POSTGRES_VOLUME:?Select the verified PostgreSQL volume}
+  ai-state:
+    external: true
+    name: ${AZURE_AI_VOLUME:?Select the verified AI state volume}
+  build-state:
+    external: true
+    name: ${AZURE_BUILD_VOLUME:?Select the verified Build state volume}

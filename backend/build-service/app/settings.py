@@ -9,6 +9,7 @@ import or start the service; they are only needed for live Daytona operations.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -36,13 +37,14 @@ class Settings:
     build_timeout_seconds: int = field(default_factory=lambda: max(1, int(_env("BUILD_TIMEOUT_SECONDS", "600"))))
     max_concurrent_builds: int = field(default_factory=lambda: max(1, int(_env("MAX_CONCURRENT_BUILDS", "4"))))
     preview_ttl_seconds: int = field(default_factory=lambda: max(60, int(_env("PREVIEW_TTL_SECONDS", "3600"))))
-    preview_port: int = field(default_factory=lambda: int(_env("PREVIEW_PORT", "5173")))
-    backend_port: int = field(default_factory=lambda: int(_env("BACKEND_PORT", "8000")))
+    preview_domain: str = field(default_factory=lambda: _env("DAYTONA_PREVIEW_DOMAIN", "proxy.daytona.work"))
     state_dir: Path = field(default_factory=lambda: Path(_env("SITE_STUDIO_STATE_DIR", "./state")).resolve())
 
     def validate(self) -> None:
         if self.app_env == "production" and not self.api_key:
             raise RuntimeError("BUILD_SERVICE_INTERNAL_KEY is required when APP_ENV=production")
+        if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", self.preview_domain):
+            raise RuntimeError("DAYTONA_PREVIEW_DOMAIN must be a DNS domain")
 
 
 @lru_cache

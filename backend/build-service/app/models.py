@@ -15,7 +15,7 @@ import hashlib
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BuildDiagnostic(BaseModel):
@@ -26,6 +26,8 @@ class BuildDiagnostic(BaseModel):
 
 
 class BuildRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     project_id: str
     run_id: str
     revision_id: str
@@ -51,18 +53,34 @@ class BuildResult(BaseModel):
     warning: str = ""
 
 
-class PreviewStartRequest(BaseModel):
+class BuildOperation(BaseModel):
+    operation_id: str
     run_id: str
-    files: list[dict[str, str]] = Field(default_factory=list)
+    status: Literal["queued", "running", "completed", "failed", "cancelled", "timed_out"]
+    deadline_at: str
+    result: BuildResult | None
+    cleanup_status: Literal["pending", "complete", "failed"]
+
+
+class PreviewStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    candidate_id: str = Field(min_length=1)
+    source_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    files: list[dict[str, str]]
     sandbox_id: str | None = None
 
 
 class PreviewStopRequest(BaseModel):
-    run_id: str
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str = Field(min_length=1)
 
 
 class PreviewMetadata(BaseModel):
-    status: str
+    status: Literal["running"]
     sandbox_id: str
     port: int
     expires_at: str

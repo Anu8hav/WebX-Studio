@@ -156,3 +156,44 @@ def reopen_project(user_id: str, project_id: str, dsn: str | None = None) -> dic
     if row is None:
         raise _NOT_FOUND
     return {"id": str(row[0]), "status": row[1]}
+
+
+def archive_project(user_id: str, project_id: str, dsn: str | None = None) -> dict:
+    """Archive without deleting source, database associations or cleanup receipts."""
+    project_id = _canonical_id(project_id)
+    with runtime_session(user_id, dsn) as conn:
+        project = conn.execute(
+            "SELECT created_by::text,status,app.member_role(workspace_id) "
+            "FROM workspace.projects WHERE id=%s FOR UPDATE", (project_id,),
+        ).fetchone()
+        if project is None or project[1] == "deleted":
+            raise _NOT_FOUND
+        if project[0] != user_id and project[2] not in {"owner", "admin"}:
+            raise HTTPException(403, "Only the project creator or a workspace owner/admin can archive this project.")
+        if conn.execute("SELECT 1 FROM orchestration.agent_runs WHERE project_id=%s "
+                        "AND status IN ('pending','running','awaiting_user_approval') LIMIT 1", (project_id,)).fetchone():
+            raise HTTPException(409, "Finish or cancel active generation and wait for cleanup before archiving.")
+        # Command RLS is actor-only: never assume another member's cleanup is complete.
+        if conn.execute("SELECT 1 FROM orchestration.agent_runs WHERE project_id=%s AND user_id<>%s LIMIT 1",
+                        (project_id, user_id)).fetchone():
+            raise HTTPException(409, "Another member owns run history. Ask that member to archive after verifying cleanup.")
+        if conn.execute("""
+            SELECT 1 FROM orchestration.integration_commands c
+            JOIN orchestration.agent_runs r ON r.id=c.run_id WHERE r.project_id=%s AND (
+              (c.kind IN ('cancel','preview_stop') AND (c.status<>'applied' OR c.cleanup_status<>'complete'))
+              OR (c.kind='preview_start' AND NOT EXISTS (
+                SELECT 1 FROM orchestration.integration_commands stop WHERE stop.run_id=c.run_id
+                  AND stop.kind='preview_stop' AND stop.created_at>c.created_at
+                  AND stop.status='applied' AND stop.cleanup_status='complete'))
+            ) LIMIT 1
+        """, (project_id,)).fetchone():
+            raise HTTPException(409, "Stop the preview and wait for confirmed sandbox cleanup. Retry cleanup if it failed.")
+        if conn.execute("SELECT 1 FROM build.builds WHERE project_id=%s "
+                        "AND (status IN ('pending','running') OR sandbox_id IS NOT NULL) LIMIT 1", (project_id,)).fetchone():
+            raise HTTPException(409, "A build or sandbox still needs cleanup. Ask the operator to confirm and record cleanup.")
+        if conn.execute("SELECT 1 FROM workspace.application_databases WHERE project_id=%s "
+                        "AND status IN ('pending','provisioning','deleting')", (project_id,)).fetchone():
+            raise HTTPException(409, "Wait for the application database lifecycle operation to finish, then retry archiving.")
+        row = conn.execute("UPDATE workspace.projects SET status='archived',updated_at=now() "
+                           "WHERE id=%s RETURNING id,status", (project_id,)).fetchone()
+    return {"id": str(row[0]), "status": row[1]}

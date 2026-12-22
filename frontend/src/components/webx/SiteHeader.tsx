@@ -65,7 +65,7 @@ export default function SiteHeader<Route extends string>({ items, page, homeHref
     }}>
       <a className="site-skip-link" href="#main-content">Skip to main content</a>
       <div className="site-header-inner">
-        <a className="site-brand" href={homeHref} aria-label="Site-Studio homepage" onClick={() => {
+        <a className="site-brand" href={homeHref} aria-label="WebX Studio homepage" onClick={() => {
           const home = items.find(({ href }) => href === homeHref);
           if (home) onNavigate(home.id);
           setMenuOpen(false);

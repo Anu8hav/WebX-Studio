@@ -40,7 +40,7 @@ RESULT_FIELDS = {
     "diagnostics",
     "warning",
 }
-HEADERS = {"X-Internal-Service-Key": "test-build-key-123"}
+HEADERS = {"X-Internal-Service-Key": "test-build-key-123", "Idempotency-Key": "build-test-key"}
 
 
 def _ai_web_source_hash(files: list[dict[str, str]]) -> str:
@@ -75,7 +75,7 @@ class TestAiWebContract:
 
         seen: dict = {}
 
-        def fake_verify(files):
+        def fake_verify(files, **kwargs):
             seen["files"] = files
             return {
                 "profile": "daytona_frontend_build",

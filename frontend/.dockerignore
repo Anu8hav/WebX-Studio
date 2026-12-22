@@ -1,0 +1,12 @@
+node_modules
+.next
+.env*
+!.env.example
+.git
+*.pem
+*.key
+*.sqlite*
+*.db
+*.log
+state
+checkpoints
