@@ -1,7 +1,9 @@
-# Prepared Azure VM deployment — authorization required
+# Azure VM deployment and recovery
 
-No commits, pushes, transfers or VM changes have been performed. These commands
-apply only after approval of the source archive and the remote data preflight.
+The initial deployment is running on site-studio-prod (4.240.106.106), release
+`~/webx/releases/webx-demo-20261222-01/Webx-Studio`. PostgreSQL is initialized;
+never repeat initialization or applied migrations. These fresh-install commands
+are templates only, not instructions to reinitialize the existing VM.
 Do not use the local `compose.yaml` for Azure: its PostgreSQL uses tmpfs.
 Use the separate `compose.azure.yaml`, which requires explicit external persistent
 volumes and exposes only the frontend on VM loopback. Internal services have no
@@ -94,6 +96,9 @@ tar --no-same-owner -xzf "$HOME/webx/incoming/$release/$archive" -C "$target"
 test -f "$target/Webx-Studio/compose.azure.yaml"
 test -f "$target/Temp_Push/AI_Web/app/demo_quicknotes/frontend/package.json"
 chmod -R go-rwx "$target"
+# Bind-mounted initialization source must be readable by the postgres container user.
+# This changes only public source permissions, never shared secrets or volumes.
+bash "$target/Webx-Studio/deploy/prepare-release-permissions.sh" "$target/Webx-Studio"
 ```
 
 ## VM: fresh storage only (never run against an existing WebX database)
@@ -174,11 +179,23 @@ docker compose --env-file .env.azure -f compose.azure.yaml -p webx-azure ps
 docker compose --env-file .env.azure -f compose.azure.yaml -p webx-azure exec -T workspace python -c "import httpx; urls=['http://workspace:8000/ready','http://ai:8001/health','http://build:8002/health','http://frontend:3000/']; results=[httpx.get(u,timeout=15).status_code for u in urls]; print(results); assert results==[200,200,200,200]"
 ```
 
-From PowerShell: `ssh -N -L 13000:127.0.0.1:13000 $vm`, then open
-http://localhost:13000 and select explicitly labelled Demo Mode. Do not initiate
+From PowerShell: `ssh -N -L 13001:127.0.0.1:13000 azureuser@4.240.106.106`, then open
+http://localhost:13001 and select explicitly labelled Demo Mode. Port 13000 remains
+the local laptop application. Do not initiate
 generation as part of deployment health checks. No rollback of database state is
 implied; retain previous release/source and shared volumes if startup needs recovery.
 Never use `docker compose down`, `down -v`, volume removal or prune for deployment.
 
-Local PostgreSQL remains untouched in its running tmpfs container. Remote preflight,
-storage adoption, secret transfer, deployment and live VM health remain unexecuted.
+Local PostgreSQL must remain untouched in its running tmpfs container.
+For repeatable cloud readiness run `bash deploy/cloud-health.sh "$PWD"` on the VM.
+It checks internal HTTP and frontend proxy readiness and prints only mount/role
+metadata. A healthy PostgreSQL process alone does not prove schema readiness.
+
+## Initialization permission failure
+
+Recursive `chmod -R go-rwx` made the bind-mounted script and migrations unreadable
+to the PostgreSQL container user. Run the source-only permission helper after
+extraction. Script and SQL files must be 0644; migration directories 0755. Shared
+environment files remain 0600 inside a 0700 directory. For an already initialized
+database, fixing source permissions does **not** authorize replaying initialization.
+The existing VM was recovered previously; never run `init-db.sh` manually again.

@@ -66,12 +66,28 @@ an expiring preview capability. Do not print, commit or share it. It leaves its 
 available for inspection; the existing preview TTL/cleanup applies. It performs real
 Daytona work and must only be run with user authorization.
 
-## Existing Azure VM commands (prepared; not executed)
+## Cloud acceptance (2026-12-22)
+
+The same explicit fixture passed on site-studio-prod through authenticated frontend
+proxy APIs. Project `2d726672-0999-4f4e-afc5-0a1d1a455381`, run
+`85df292d-68b5-4d14-ab45-612f13293932`: architecture approval, 13-file exact revision
+approval, saved-source reopening, real Daytona build, actual preview HTML and note
+CRUD passed. A second authenticated tenant could not read the project or source.
+Build and preview cleanup both persisted as `complete`. The preview is stopped;
+no public preview URL is included. Browser automation was unavailable, so this is
+API/HTTP acceptance, not a browser click-through claim.
+
+`deploy/verify-demo.py --base URL --state .env.NAME --cleanup` supports isolated
+cloud state. `--live-small` explicitly selects live inference and never falls back
+to the fixture. It requires separate authorization/available quota. See the
+[final deployment report](FINAL_DEPLOYMENT_REPORT.md) for live-run evidence.
+
+## Existing Azure VM commands
 
 Use the authoritative [Azure preparation runbook](../deploy/AZURE-MVP.md).
 It provides the verified secret-free sibling source archive, a separate persistent
 `compose.azure.yaml`, private SSH transfer, and guarded fresh/upgrade commands.
 Never use local `compose.yaml` for a VM deployment: its PostgreSQL is disposable
 tmpfs. Never stop/recreate that database to attach a volume. Existing remote data
-and credentials must be inspected and preserved before adoption. No transfer,
-deployment, provider change or database migration is authorized by this document.
+and credentials must be inspected and preserved before adoption. This document
+does not authorize another acceptance run, provider change or database migration.

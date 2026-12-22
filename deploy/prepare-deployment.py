@@ -115,7 +115,13 @@ def main():
                 content = source.read_bytes()
                 assert not token_pattern.search(content), 'Possible private key/token in runtime source: ' + name + '/' + path
                 entry = prefix + '/' + path
-                tar.add(source, arcname=entry, recursive=False)
+                # Runtime source has no secrets; normalize Windows tar modes for Linux readers.
+                info = tar.gettarinfo(str(source), arcname=entry)
+                info.mode = 0o644
+                info.uid = info.gid = 0
+                info.uname = info.gname = ''
+                with source.open('rb') as stream:
+                    tar.addfile(info, stream)
                 manifest['files'].append(dict(path=entry, sha256=hashlib.sha256(content).hexdigest(), bytes=len(content)))
     manifest['archive'] = archive.name
     manifest['archive_sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()

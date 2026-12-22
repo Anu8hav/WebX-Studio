@@ -9,6 +9,8 @@ import secrets
 import time
 import uuid
 import sys
+import argparse
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -21,16 +23,35 @@ PROMPT = '[WEBX_DEMO_QUICKNOTES_V1] QuickNotes deterministic fixture demo. No AI
 
 
 def main():
-    saved = json.loads(STATE.read_text()) if STATE.exists() else {}
-    client = httpx.Client(base_url=BASE, timeout=45, follow_redirects=False, trust_env=False)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--base', default=BASE)
+    parser.add_argument('--state', type=Path, default=STATE)
+    parser.add_argument('--cleanup', action='store_true')
+    parser.add_argument('--live-small', action='store_true', help='Explicit authorized live inference, never fixture fallback')
+    parser.add_argument('--new-run', action='store_true')
+    parser.add_argument('--restart-preview', action='store_true')
+    args = parser.parse_args()
+    state_path = args.state
+    assert state_path.name.startswith('.env.'), 'Private state must use an excluded .env.* filename'
+    saved = json.loads(state_path.read_text()) if state_path.exists() else {}
+    mode = 'live' if args.live_small else 'demo'
+    assert saved.get('mode', mode) == mode, 'Cannot reuse state across generation modes'
+    saved['mode'] = mode
+    prompt = ("Build QuickNotes, a tiny notes CRUD app using Vue 3, FastAPI and PostgreSQL-ready SQLAlchemy with isolated SQLite preview. "
+              "No accounts or extra features. Note fields: id, title, content. API /api/v1/notes: GET list, POST returns 201, "
+              "PUT /{id} updates title/content, DELETE /{id} returns {deleted:true}. UI heading QuickNotes. "
+              "Use the smallest complete file set, no extra components or optional dependencies. Include offline backend tests."
+              if args.live_small else PROMPT)
+    client = httpx.Client(base_url=args.base, timeout=45, follow_redirects=False, trust_env=False)
     def persist():
-        STATE.write_text(json.dumps(saved), encoding='utf-8')
+        state_path.touch(mode=0o600, exist_ok=True)
+        os.chmod(state_path, 0o600)
+        state_path.write_text(json.dumps(saved), encoding='utf-8')
     def call(method, path, body=None, keyed=False):
         headers = {'Idempotency-Key': str(uuid.uuid4())} if keyed else {}
         response = client.request(method,path,json=body,headers=headers)
         if response.status_code >= 300:
-            detail = response.json().get('detail')
-            raise RuntimeError(f'{method} {path}: HTTP {response.status_code}: {detail}')
+            raise RuntimeError(f'{method} {path}: HTTP {response.status_code}')
         return response.json()
     def poll_run(target, timeout=900):
         deadline=time.monotonic()+timeout
@@ -41,13 +62,13 @@ def main():
             if observation!=last:
                 print('RUN',observation,flush=True); last=observation
             if state['status'] in ('failed','cancelled'):
-                raise RuntimeError('Demo run ended: '+state['status'])
+                raise RuntimeError(mode+' run ended: '+state['status'])
             if (state.get('phase')==target or state['status']==target) and (target!='awaiting_plan' or state.get('plan')):
                 return state
             time.sleep(3)
         raise RuntimeError('Timed out waiting for '+target)
 
-    if not saved:
+    if not saved.get('email'):
         saved.update(email='demo-'+uuid.uuid4().hex+'@example.test',password=secrets.token_urlsafe(24))
         call('POST','/auth/register',{'email':saved['email'],'password':saved['password']})
         persist()
@@ -55,9 +76,19 @@ def main():
     client.headers['Authorization']='Bearer '+session['access_token']
     if not saved.get('project'):
         workspace=call('POST','/workspaces',{'name':'QuickNotes demonstration'})
-        project=call('POST','/projects',{'workspace_id':workspace['id'],'name':'QuickNotes — Demo fixture','description':PROMPT,'framework':'vue-fastapi-postgres'},True)
+        project=call('POST','/projects',{'workspace_id':workspace['id'],'name':'QuickNotes — '+mode+' acceptance','description':prompt,'framework':'vue-fastapi-postgres'},True)
         saved['project']=project['id']; persist()
     project_path='/projects/'+saved['project']
+    # A separate authenticated tenant must not read either project metadata or source.
+    with httpx.Client(base_url=args.base, timeout=45, trust_env=False) as other:
+        identity={'email':'isolation-'+uuid.uuid4().hex+'@example.test','password':secrets.token_urlsafe(24)}
+        assert other.post('/auth/register',json=identity).status_code in (200,201)
+        other_session=other.post('/auth/login',json=identity)
+        assert other_session.status_code==200
+        other.headers['Authorization']='Bearer '+other_session.json()['access_token']
+        for path in (project_path, project_path+'/source'):
+            assert other.get(path).status_code in (403,404), 'Cross-tenant project access was allowed'
+    print('AUTH_AND_TENANT_ISOLATION_VERIFIED',flush=True)
     if '--new-run' in sys.argv and saved.get('run'):
         old=call('GET',project_path+'/runs/'+saved['run'])
         assert old['status'] in ('failed','cancelled'), 'Only a terminal failed demo may be replaced with a new authorized run'
@@ -65,26 +96,30 @@ def main():
             saved.pop(key,None)
         persist()
     if not saved.get('run'):
-        run=call('POST',project_path+'/runs',{'prompt':PROMPT},True)
+        run=call('POST',project_path+'/runs',{'prompt':prompt},True)
         assert run['dispatched'], 'Demo dispatch was not delivered'
         saved['run']=run['run_id']; persist()
     run_path=project_path+'/runs/'+saved['run']
     current=call('GET',run_path)
     if current['status'] in ('pending','running'):
         if not saved.get('plan_approved'):
-            current=poll_run('awaiting_plan',60)
-            assert 'DEMO MODE' in current['plan']['summary']
+            current=poll_run('awaiting_plan',360 if args.live_small else 60)
+            if not args.live_small:
+                assert 'DEMO MODE' in current['plan']['summary']
+            else:
+                assert 'DEMO MODE' not in current['plan']['summary']
             call('POST',run_path+'/plan-approval',{'expected_plan_hash':current['plan_hash'],'approved':True,'revise':False},True)
             saved['plan_approved']=True; persist()
-            print('PLAN_APPROVED_BY_AUTHENTICATED_DEMO_USER',flush=True)
+            print('PLAN_APPROVED_BY_AUTHENTICATED_TEST_USER',flush=True)
         current=poll_run('awaiting_user_approval')
     if current['status']=='awaiting_user_approval':
         candidate=call('GET',project_path+'/candidates/'+current['candidate_id'])
         assert candidate['source_hash']==current['source_hash'] and candidate['base_revision']==current['base_revision']
-        assert len(candidate['files']) >= 12
+        assert len(candidate['files']) >= (5 if args.live_small else 12)
         for f in candidate['files']:
             assert hashlib.sha256(f['content'].encode()).hexdigest()==f['content_hash']
-        assert any(f['path']=='README.md' and 'deterministic' in f['content'] for f in candidate['files'])
+        if not args.live_small:
+            assert any(f['path']=='README.md' and 'deterministic' in f['content'] for f in candidate['files'])
         receipt=call('PATCH',project_path+'/files',dict(project_id=saved['project'],expected_revision=candidate['base_revision'],run_id=saved['run'],candidate_id=candidate['candidate_id'],source_hash=candidate['source_hash'],approved=True))
         assert receipt['committed']
         saved.update(revision=receipt['revision_id'],source_hash=receipt['source_hash'],file_count=len(candidate['files'])); persist()
@@ -145,7 +180,21 @@ def main():
     saved['verified_at']=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()); persist()
     print('PASS_ACTUAL_DAYTONA_HTML_AND_NOTE_CRUD',flush=True)
     print('PROJECT',saved['project'],'RUN',saved['run'],flush=True)
-    print('Credentials and signed URL saved only in ignored .env.mvp.demo-state',flush=True)
+    if args.cleanup:
+        call('POST',run_path+'/preview/stop',keyed=True)
+        deadline=time.monotonic()+120
+        while time.monotonic()<deadline:
+            stopped=call('GET',run_path+'/preview/status')
+            if stopped['status'] in ('stopped','not_started'):
+                saved.pop('preview_url',None)
+                saved['cleanup_verified']=True
+                persist()
+                print('PREVIEW_STOP_CONFIRMED',flush=True)
+                break
+            time.sleep(3)
+        else:
+            raise RuntimeError('Preview cleanup not confirmed')
+    print('Private acceptance state retained outside Git',flush=True)
 
 
 if __name__=='__main__':
