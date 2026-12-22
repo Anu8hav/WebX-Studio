@@ -42,3 +42,14 @@
 ## Overall Acceptance Verdict
 - **Database, backend auth, RBAC/RLS, delegation, and unit/contract layer:** Strong, reproducible PG16 evidence (`0001`–`0010` pass; 23/23 P0 delegation pass; 13/13 B05/B06/I03 pass; 6/6 projects_db pass; 4/4 b03 pass).
 - **Full product acceptance:** **NOT COMPLETE** — blocked by missing external credentials (Daytona, LLM, LangSmith), disconnected frontend/backend (`API-QA-001`, `CORS-QA-001`), and open defects listed in `QA_OPEN_DEFECTS.md`.
+
+
+---
+
+## Update — 22 December 2026 Final `d6c5919` PG16 Sweep & Live Azure Discovery
+
+- **PG16 Acceptance (`0001`–`0011` on `d6c5919`):** **PASS (exit 0, 35s)** — logs `%TEMP%\opencode\phase5-27hlzpnt`.
+- **All 72 previously skipped `workspace-service` PG16 tests (`d6c5919`):** **72/72 PASS, 0 failed** (`test_final_integration.py` 6/6, `test_project_archive.py` 3/3, `test_p0_delegation.py` 23/23, `test_projects_db.py` 6/6, `test_b03_database.py` 4/4, `test_b05_b06_i03_db.py` 13/13, `test_integration_contracts.py` 34/34 [17 DB + 17 unit]).
+- **`I02-REG-001` retest on `d6c5919`:** **3/3 PASS** (full suite 34/34 + 2 solo repeats).
+- **Live Azure deployment (`https://webx-studio-mvp-906106.centralindia.cloudapp.azure.com/`):** 35 OpenAPI ops discovered; **14/14 non-destructive API checks PASS** (incl. `CORS-QA-001` HTTP 200); live Playwright **0 overflow** at 4 viewports, **0 console/page/network errors**.
+- **Container cleanup:** `docker ps -a` verified **0 leftover containers**.

@@ -1,4 +1,4 @@
-﻿# Database QA Testing Report
+# Database QA Testing Report
 
 ## 1. Testing Environment
 
@@ -85,3 +85,17 @@ This additional local QA execution was performed using PostgreSQL 19.0. It provi
 All five migrations, four SQL test suites, and the five-connection security test completed successfully on the local PostgreSQL 19 environment.
 
 No original schema, migration, or SQL test files were modified as part of this local compatibility run.
+
+
+---
+
+## Update — 22 December 2026 PG16 Execution on `d6c5919`
+
+Docker Engine `29.10.2` (Linux / WSL 2). Zero leftover containers verified (`docker ps -a`).
+- **`backend/db/tests/run_acceptance.py`:** **EXIT 0** (35s) — PostgreSQL `16.16`; migrations **`0001`–`0011`** (incl. `0011_final_integration.sql`), SQL suites `0002`–`0008`, 5-conn TCP isolation, and `0007`→`0008` upgrade all **PASS**. Logs: `C:\Users\admin\AppData\Local\Temp\opencode\phase5-27hlzpnt`.
+- **`RUN_P0=1 pytest -v tests/test_final_integration.py tests/test_project_archive.py tests/test_p0_delegation.py`:** **32 passed, 0 failed, 1 warning** (`110.77s`, exit 0) — includes 6/6 `test_final_integration.py`, 3/3 `test_project_archive.py`, 23/23 `test_p0_delegation.py`.
+- **`RUN_DB_INTEGRATION=1 pytest -q -rs tests/test_projects_db.py`:** **6 passed, 1 warning** (`19.54s`, exit 0).
+- **`RUN_B03_PROOF=1 pytest -q -rs tests/test_b03_database.py`:** **4 passed** (`23.76s`, exit 0).
+- **`RUN_B05_B06_I03=1 pytest -q -rs tests/test_b05_b06_i03_db.py`:** **13 passed, 1 warning** (`28.03s`, exit 0).
+- **`RUN_I02_PROOF=1 pytest -q -rs tests/test_integration_contracts.py`:** **34 passed, 1 warning** (`29.20s`, exit 0) — **plus 2/2 solo repeats of `I02-REG-001` PASS** (`19.18s`, `20.16s`, exit 0).
+- **Result:** All **72/72 previously skipped `workspace-service` PG16 tests PASSED** on `d6c5919`.
