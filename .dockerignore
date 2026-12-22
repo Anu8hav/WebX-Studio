@@ -1,0 +1,16 @@
+.git
+.env*
+!.env.example
+.venv
+venv
+__pycache__
+*.pyc
+*.pem
+*.key
+*.sqlite*
+*.db
+*.log
+state
+checkpoints
+.pytest_cache
+node_modules

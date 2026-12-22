@@ -12,6 +12,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from app import prompts
+from app.demo import DemoFixtureModel, is_demo
 from app.adapters.build_provider import BuildProvider, StaticBuildProvider
 from app.adapters.models import BuildRequest, CandidateSnapshotPayload, compute_source_hash
 from app.adapters.tracing import RedactedTracer
@@ -273,6 +274,9 @@ async def _emit(
     message: str,
     metadata: dict[str, str | int | bool] | None = None,
 ) -> None:
+    if is_demo(state.get("prompt", "")):
+        message = "[DEMO fixture; no inference] " + message
+        metadata = dict(metadata or {}, mode="deterministic_demo")
     await callback(state["run_id"], stage, status, message, metadata)
 
 
@@ -289,6 +293,10 @@ async def _invoke_with_progress(
     schema: type[_OutputT],
     use_coding_llm: bool = False,
 ) -> _OutputT:
+    if is_demo(state.get("prompt", "")):
+        await _emit(callback, state, stage, status,
+                    f"Using versioned QuickNotes fixture for {role}; no agent inference.")
+        return await DemoFixtureModel().generate(role, instructions, context, schema)
     stop_event = asyncio.Event()
 
     async def report_progress() -> None:
@@ -310,7 +318,7 @@ async def _invoke_with_progress(
 
     heartbeat = asyncio.create_task(report_progress())
     try:
-        if use_coding_llm and hasattr(model, "invoke_gemini_with_resilience"):
+        if (use_coding_llm or getattr(getattr(model, "settings", None), "agent_model_provider", "") == "gemini") and hasattr(model, "invoke_gemini_with_resilience"):
             return await model.invoke_gemini_with_resilience(
                 role,
                 instructions,
@@ -400,7 +408,43 @@ def _resolve_generation_batches(plan: dict[str, Any]) -> list[dict[str, Any]]:
     all_planned_paths = {p for b in valid_batches for p in b["paths"]}
     if "frontend/preview.html" not in all_planned_paths:
         valid_batches[-1]["paths"].append("frontend/preview.html")
-    return valid_batches
+    # One file bounds output work; path-derived IDs survive plan batch regrouping.
+    bounded = []
+    seen = set()
+    for batch in valid_batches:
+        for path in batch["paths"]:
+            if path in seen:
+                continue
+            seen.add(path)
+            bounded.append(dict(batch, id="file_" + hashlib.sha256(path.encode()).hexdigest()[:32],
+                                label=path, paths=[path]))
+    return bounded
+
+
+def _generation_context(state, batch, profile, compliance_block, files_by_path, feedback):
+    # Keep every architecture requirement; omit the duplicated full batch schedule.
+    contract = {k: v for k, v in state["plan"].items() if k != "batches"}
+    return _json_context(dict(
+        prompt=state["prompt"], contract=contract, batch=batch,
+        compliance_profile={"region": profile["region"]}, compliance_rules=compliance_block,
+        existing_files_summary=_summarize_existing_files(files_by_path),
+        review_feedback=feedback, return_only_changed_files=False,
+        output_requirement="Return exactly the requested paths with complete file contents. Never omit or truncate a file.",
+    ))
+
+
+def _validate_batch_files(bundle, batch):
+    files = _normalize_and_validate_files(bundle.files)
+    if {f["path"] for f in files} != set(batch["paths"]):
+        raise ValueError("Incomplete or unexpected generation batch paths; batch discarded")
+    return files
+
+
+def _completed_file_paths(checkpoint):
+    # Only successful saved responses can justify skipping legacy grouped batches.
+    return {p for batch_id in checkpoint.get("completed_batches", [])
+            for p in checkpoint.get("batch_responses", {}).get(batch_id, {}).get("file_paths", [])
+            if p in checkpoint.get("files", {})}
 
 
 def _summarize_existing_files(files_by_path: dict[str, str]) -> list[dict[str, Any]]:
@@ -503,7 +547,7 @@ def build_graph(
             node=node,
             status=status,
             started_monotonic=started_monotonic,
-            model=str(meta.get("model") or getattr(model, "model_name", "")),
+            model="quicknotes-fixture-v1 (no inference)" if is_demo(state.get("prompt", "")) else str(meta.get("model") or getattr(model, "model_name", "")),
             build_id=build_id or state.get("build_id", ""),
             repair_count=int(state.get("repair_count", 0)),
             error_category=error_category,
@@ -542,7 +586,7 @@ def build_graph(
             state,
             "supervisor",
             "planning",
-            f"Supervisor (local Ollama) is reviewing the request ({profile['label']}).",
+            f"Supervisor (configured agent model) is reviewing the request ({profile['label']}).",
             {"adapter": str(adapter_mode), "region": str(profile["region"])},
         )
         # Lightweight JSON routing + active compliance rules only (never raw generated files).
@@ -579,7 +623,7 @@ def build_graph(
             "planning",
             "Refining architecture contract with your additional requirements."
             if is_revision
-            else f"Architecture agent (local Ollama) is planning complex contract & batches ({profile['label']}).",
+            else f"Architecture agent (configured agent model) is planning complex contract & batches ({profile['label']}).",
         )
         design_hint = _suggest_design_direction_hint(state["prompt"], state["run_id"])
         plan_context: dict[str, Any] = {
@@ -776,7 +820,7 @@ def build_graph(
         total = len(batches)
         for idx, batch in enumerate(batches, start=1):
             batch_id = batch["id"]
-            if batch_id in completed_batches:
+            if batch_id in completed_batches or set(batch["paths"]).issubset(_completed_file_paths(ckpt_data)):
                 await _emit(
                     progress,
                     state,
@@ -795,6 +839,7 @@ def build_graph(
                 f"Codegen batch {idx}/{total}: {batch['label']} ({profile['label']}).",
                 {"batch_id": batch_id, "batch_index": idx, "batch_total": total},
             )
+            batch_started = time.monotonic()
             try:
                 batch_bundle = await _invoke_with_progress(
                     model,
@@ -805,27 +850,11 @@ def build_graph(
                     f"Codegen is still building batch {idx}/{total}: {batch['label']}.",
                     "code_generation",
                     prompts.GENERATOR,
-                    _json_context(
-                        {
-                            "prompt": state["prompt"],
-                            "contract": plan,
-                            "design_direction": plan.get("design_direction") or _suggest_design_direction_hint(state["prompt"], run_id),
-                            "creative_diversity_mandate": (
-                                "Build a bespoke visual layout matching design_direction (palette, typography, hero, collection pattern, inline SVG visuals, and clean crud_placement). "
-                                "Do NOT default to a generic dark-slate 3-KPI-card dashboard with loud Edit/Delete buttons on every card."
-                            ),
-                            "batch": batch,
-                            "compliance_profile": profile,
-                            "compliance_rules": compliance_block,
-                            "existing_files_summary": _summarize_existing_files(files_by_path),
-                            "review_feedback": review_feedback,
-                            "return_only_changed_files": False,
-                        }
-                    ),
+                    _generation_context(state, batch, profile, compliance_block, files_by_path, review_feedback),
                     BatchFileBundle,
                     use_coding_llm=True,
                 )
-                validated_batch = _normalize_and_validate_files(batch_bundle.files)
+                validated_batch = _validate_batch_files(batch_bundle, batch)
                 for item in validated_batch:
                     files_by_path[item["path"]] = item["content"]
                 if batch_id not in completed_batches:
@@ -834,6 +863,11 @@ def build_graph(
                     meta = dict(getattr(model, "last_call_meta", {}) or {})
                     meta["summary"] = batch_bundle.summary
                     checkpoint_store.record_batch(run_id, batch_id, validated_batch, meta)
+                await _emit(progress, state, "code_generation", "generating",
+                            f"Completed batch {idx}/{total}: {batch['label']}.",
+                            {"batch_id": batch_id, "batch_index": idx, "batch_total": total,
+                             "file_count": len(validated_batch), "generated_file_count": len(files_by_path),
+                             "duration_ms": int((time.monotonic() - batch_started) * 1000)})
             except Exception as exc:
                 if checkpoint_store:
                     checkpoint_store.mark_status(run_id, "paused", str(exc))
@@ -918,7 +952,7 @@ def build_graph(
             state,
             "testing",
             "verifying",
-            f"Testing agent (local Ollama) is running {active_build_provider.mode} verification, WCAG 2.1 AA & privacy checks ({profile['label']}).",
+            f"Testing agent (configured agent model) is running {active_build_provider.mode} verification, WCAG 2.1 AA & privacy checks ({profile['label']}).",
         )
         build_request = BuildRequest(
                 project_id=state.get("project_id", ""),
@@ -1000,7 +1034,8 @@ def build_graph(
     async def debugger(state: AgentState) -> dict[str, Any]:
         started = time.monotonic()
         next_retry = state.get("repair_count", 0) + 1
-        escalate_to_gemini = next_retry >= 2
+        escalate_to_gemini = (next_retry >= 2 and
+                              getattr(getattr(model, "local_model", model), "mode", "") != "azure_foundry")
         candidate_by_path = {file["path"]: file["content"] for file in state.get("candidate", [])}
         failed_checks = [
             check for check in state.get("verification", {}).get("checks", [])
@@ -1019,7 +1054,7 @@ def build_graph(
             (
                 f"Debugging retry #{next_retry} (Gemini escalation) fixing: {failed_names}."
                 if escalate_to_gemini
-                else f"Debugging retry #{next_retry} (local Ollama) fixing: {failed_names}."
+                else f"Debugging retry #{next_retry} (configured agent model) fixing: {failed_names}."
             ),
             {"repair_count": next_retry, "escalated": escalate_to_gemini},
         )
@@ -1088,7 +1123,7 @@ def build_graph(
             state,
             "code_quality",
             "quality_review",
-            "Code quality agent (local Ollama) is reviewing the candidate.",
+            "Code quality agent (configured agent model) is reviewing the candidate.",
         )
         response = await _invoke_with_progress(
             model,

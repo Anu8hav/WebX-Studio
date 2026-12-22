@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -98,6 +99,11 @@ class Settings:
     model_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("MODEL_TIMEOUT_SECONDS", "180"))
     )
+    agent_model_provider: str = field(default_factory=lambda: os.getenv("AGENT_MODEL_PROVIDER", "qwen").strip().lower())
+    azure_openai_endpoint: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_ENDPOINT", "").strip().rstrip("/"))
+    azure_openai_deployment: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_DEPLOYMENT", "").strip())
+    azure_openai_api_key: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_API_KEY", "").strip(), repr=False)
+    azure_openai_max_output_tokens: int = field(default_factory=lambda: int(os.getenv("AZURE_OPENAI_MAX_OUTPUT_TOKENS", "8192")))
     qwen_provider: str = field(default_factory=lambda: os.getenv("QWEN_PROVIDER", "ollama").strip().lower())
     hf_space_id: str = field(default_factory=lambda: os.getenv("HF_SPACE_ID", "anu8hav/site-studio-qwen").strip())
     hf_token: str = field(default_factory=lambda: os.getenv("HF_TOKEN", "").strip())
@@ -118,6 +124,9 @@ class Settings:
     gemini_fallback_model: str = field(
         default_factory=lambda: os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip()
         or "gemini-3.5-flash-lite"
+    )
+    gemini_max_output_tokens: int = field(
+        default_factory=lambda: int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192"))
     )
     gemini_min_gap_sec: float = field(
         default_factory=lambda: max(0.0, float(os.getenv("GEMINI_MIN_GAP_SEC", "13")))
@@ -197,11 +206,29 @@ class Settings:
             raise RuntimeError("MODEL_TIMEOUT_SECONDS must be positive")
         if self.ollama_num_ctx < 2048:
             raise RuntimeError("OLLAMA_NUM_CTX must be at least 2048")
+        if not 1024 <= self.gemini_max_output_tokens <= 32768:
+            raise RuntimeError("GEMINI_MAX_OUTPUT_TOKENS must be between 1024 and 32768")
         if self.gemini_min_gap_sec < 0:
             raise RuntimeError("GEMINI_MIN_GAP_SEC cannot be negative")
+        if self.agent_model_provider not in {"qwen", "azure_foundry", "gemini"}:
+            raise RuntimeError("AGENT_MODEL_PROVIDER must be qwen, azure_foundry or gemini")
+        if self.agent_model_provider == "gemini" and not self.gemini_api_key:
+            raise RuntimeError("GEMINI_API_KEY is required for Gemini-only agents")
+        if self.agent_model_provider == "azure_foundry":
+            endpoint = urlsplit(self.azure_openai_endpoint)
+            if (endpoint.scheme != "https" or not endpoint.hostname
+                    or not endpoint.hostname.endswith((".openai.azure.com", ".services.ai.azure.com"))
+                    or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
+                    or endpoint.netloc != endpoint.hostname
+                    or endpoint.path.rstrip("/") not in {"", "/openai/v1"}):
+                raise RuntimeError("AZURE_OPENAI_ENDPOINT must be an Azure HTTPS resource root or /openai/v1 endpoint")
+            if not self.azure_openai_api_key or not self.azure_openai_deployment:
+                raise RuntimeError("AZURE_OPENAI_API_KEY and AZURE_OPENAI_DEPLOYMENT are required")
+            if not 1024 <= self.azure_openai_max_output_tokens <= 32768:
+                raise RuntimeError("AZURE_OPENAI_MAX_OUTPUT_TOKENS must be between 1024 and 32768")
         if self.qwen_provider not in {"ollama", "huggingface_gradio"}:
             raise RuntimeError("QWEN_PROVIDER must be 'ollama' or 'huggingface_gradio'")
-        if self.qwen_provider == "huggingface_gradio":
+        if self.agent_model_provider == "qwen" and self.qwen_provider == "huggingface_gradio":
             if not self.hf_token:
                 raise RuntimeError("HF_TOKEN is required when QWEN_PROVIDER=huggingface_gradio")
             if not self.hf_space_id or not self.hf_api_name.startswith("/"):

@@ -116,8 +116,8 @@ def routes(runtime, verify_key, launch, execute_graph):
         if row["kind"] == "plan_approval" and row["status"] == "pending":
             # A crash can occur between the graph checkpoint and the SQLite acknowledgement.
             snapshot = await runtime["graph"].aget_state({"configurable":{"thread_id":str(run_id)}})
-            if (snapshot.values.get("plan_command_id") == str(command_id)
-                    and snapshot.values.get("status") in {"awaiting_plan","awaiting_user_approval","rejected","approved"}):
+            # Matching ID proves plan application is durable before generation finishes.
+            if snapshot.values.get("plan_command_id") == str(command_id):
                 runtime["store"].command_status(str(command_id),"applied")
                 row = runtime["store"].command(str(command_id))
         return {k:row[k] for k in ("command_id","run_id","status","error_code","cleanup_status")}
@@ -167,8 +167,9 @@ def routes(runtime, verify_key, launch, execute_graph):
         store = runtime["store"]
         try:
             await execute_graph(run_id,decision=dict(decision,command_id=cid))
-            run = store.get_run(run_id)
-            if run["state"].get("plan_command_id") == cid:
+            # Generation failure must not undo an already durable plan decision.
+            snapshot = await runtime["graph"].aget_state({"configurable":{"thread_id":run_id}})
+            if store.command(cid)["status"] == "applied" or snapshot.values.get("plan_command_id") == cid:
                 store.command_status(cid,"applied")
             else:
                 store.command_status(cid,"failed","complete","resume_failed")

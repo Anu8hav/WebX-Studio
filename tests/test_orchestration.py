@@ -247,6 +247,9 @@ class _FakeModel:
         if schema is CodeBundle or schema is BatchFileBundle:
             parsed = _json.loads(context)
             bundle = _build_test_bundle(parsed.get("prompt", ""), parsed.get("compliance_profile"))
+            if parsed.get("batch"):
+                requested = set(parsed["batch"]["paths"])
+                bundle["files"] = [f for f in bundle["files"] if f["path"] in requested]
             return schema.model_validate(bundle)
         if schema is AgentTestOutput:
             return schema.model_validate(

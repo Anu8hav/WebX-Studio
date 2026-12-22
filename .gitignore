@@ -18,3 +18,13 @@ package-lock.json
 tsconfig.json
 bun.lock
 metadata.json
+
+# Versioned demo manifest must override the historical package.json ignore rule.
+!app/demo_quicknotes/frontend/package.json
+# Never include private environment variants, keys or runtime database files.
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite*
+*.db

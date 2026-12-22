@@ -88,6 +88,8 @@ def _extract_gemini_text(payload: dict[str, Any]) -> str:
     candidates = payload.get("candidates")
     if not isinstance(candidates, list) or not candidates:
         raise ModelServiceError("Gemini response contained no candidates")
+    if candidates[0].get("finishReason") == "MAX_TOKENS":
+        raise ModelServiceError("Gemini output token limit reached; incomplete batch discarded")
     content = candidates[0].get("content") or {}
     parts = content.get("parts") or []
     chunks = [str(part.get("text", "")) for part in parts if isinstance(part, dict) and part.get("text")]
@@ -121,7 +123,7 @@ class HybridLLMRouter:
     def __init__(self, settings: Settings, local_model: Any | None = None) -> None:
         self.settings = settings
         self.local_model: OllamaStructuredModel | Any = (
-            local_model if local_model is not None else create_model(settings)
+            local_model if local_model is not None else (None if settings.agent_model_provider == "gemini" else create_model(settings))
         )
         self.local_model_name = getattr(self.local_model, "model_name", settings.local_model)
         self.gemini_api_key = settings.gemini_api_key
@@ -137,12 +139,16 @@ class HybridLLMRouter:
 
     @property
     def mode(self) -> str:
+        if self.settings.agent_model_provider == "gemini":
+            return "gemini"
         if self.gemini_api_key:
             return f"hybrid_{getattr(self.local_model, 'mode', 'ollama')}"
         return getattr(self.local_model, "mode", "ollama")
 
     @property
     def model_name(self) -> str:
+        if self.settings.agent_model_provider == "gemini":
+            return self.gemini_coding_model
         if self.gemini_api_key:
             return f"qwen:{self.local_model_name} + cloud:{self.gemini_coding_model}"
         return self.local_model_name
@@ -192,7 +198,9 @@ class HybridLLMRouter:
         context: str,
         schema: type[T],
     ) -> T:
-        """Invoke the configured Qwen provider."""
+        """Invoke the selected non-coding provider; Gemini-only mode never falls back."""
+        if self.settings.agent_model_provider == "gemini":
+            return await self.invoke_gemini_with_resilience(role, instructions, context, schema)
         result = await self.local_model.generate(role, instructions, context, schema)
         self.last_call_meta = {
             "provider": getattr(self.local_model, "mode", "ollama"),
@@ -230,6 +238,7 @@ class HybridLLMRouter:
             "contents": [{"role": "user", "parts": [{"text": user_content}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
+                "maxOutputTokens": self.settings.gemini_max_output_tokens,
                 "temperature": temperature,
             },
         }
@@ -286,6 +295,7 @@ class HybridLLMRouter:
                         continue
                     raise _GeminiRateLimitError(f"Simulated 429 retries exhausted on {model_id}")
 
+                request_started = time.monotonic()
                 try:
                     response = await self._post_gemini(
                         model_id,
@@ -295,6 +305,11 @@ class HybridLLMRouter:
                         role=role,
                     )
                 except httpx.TimeoutException as exc:
+                    await self._log_status("REQUEST", (
+                        f"Gemini model={model_id} outcome={type(exc).__name__} "
+                        f"duration_seconds={time.monotonic() - request_started:.2f} "
+                        f"input_chars={len(instructions) + len(current_prompt)}"
+                    ), status_hook)
                     if transient_retries < 2:
                         transient_retries += 1
                         delay = _backoff_with_jitter(8.0, transient_retries - 1)
@@ -307,6 +322,10 @@ class HybridLLMRouter:
                         continue
                     raise _GeminiTransientError(f"Gemini request timed out on {model_id}") from exc
                 except httpx.RequestError as exc:
+                    await self._log_status("REQUEST", (
+                        f"Gemini model={model_id} outcome={type(exc).__name__} "
+                        f"duration_seconds={time.monotonic() - request_started:.2f}"
+                    ), status_hook)
                     if transient_retries < 1:
                         transient_retries += 1
                         await self._log_status(
@@ -320,6 +339,12 @@ class HybridLLMRouter:
                         f"Gemini transport failed on {model_id} ({type(exc).__name__})"
                     ) from exc
 
+                await self._log_status("REQUEST", (
+                    f"Gemini model={model_id} http_status={response.status_code} "
+                    f"duration_seconds={time.monotonic() - request_started:.2f} "
+                    f"input_chars={len(instructions) + len(current_prompt)} "
+                    f"response_bytes={len(response.content)}"
+                ), status_hook)
                 if response.status_code == 429 or "RESOURCE_EXHAUSTED" in response.text:
                     body_text = response.text[:1500]
                     if _is_daily_quota_error(body_text):
@@ -371,9 +396,8 @@ class HybridLLMRouter:
                     )
 
                 if response.status_code >= 400:
-                    detail = response.text[:400].replace("\n", " ")
                     raise _GeminiRequestError(
-                        f"Gemini HTTP {response.status_code} on {model_id}: {detail}"
+                        f"Gemini HTTP {response.status_code} on {model_id}"
                     )
 
                 try:
@@ -393,7 +417,11 @@ class HybridLLMRouter:
                         f"Gemini returned empty or non-JSON response on {model_id}"
                     ) from exc
 
-                raw_text = _extract_gemini_text(gemini_payload)
+                try:
+                    raw_text = _extract_gemini_text(gemini_payload)
+                except ModelServiceError:
+                    await self._log_status("PROVIDER_ERROR", "Gemini incomplete or empty output; batch discarded", status_hook)
+                    raise
                 break
 
             cleaned = strip_markdown_fences(raw_text)
@@ -424,7 +452,7 @@ class HybridLLMRouter:
                     continue
 
         raise ModelServiceError(
-            f"Gemini ({model_id}) returned invalid JSON after repair retry: {str(last_error)[:200]}"
+            f"Gemini ({model_id}) returned invalid JSON after repair retry"
         )
 
     async def invoke_gemini_with_resilience(
@@ -437,6 +465,8 @@ class HybridLLMRouter:
     ) -> T:
         """Invoke Gemini coding model with cooldown gate, 429 backoff, model fallback, and Ollama fallback."""
         if not self.gemini_enabled:
+            if self.settings.agent_model_provider == "gemini":
+                raise ModelServiceError("GEMINI_API_KEY is required; non-Gemini fallback disabled")
             await self._log_status(
                 "FALLBACK",
                 f"GEMINI_API_KEY not set; routing {role} to Qwen ({self.local_model_name}).",
@@ -492,6 +522,8 @@ class HybridLLMRouter:
                     continue
                 break
 
+        if self.settings.agent_model_provider == "gemini":
+            raise ModelServiceError("Gemini models exhausted; non-Gemini fallback disabled") from None
         await self._log_status(
             "FALLBACK",
             f"All Gemini models exhausted ({last_exc}); falling back to Qwen ({self.local_model_name}).",
